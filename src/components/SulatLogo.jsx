@@ -10,23 +10,35 @@ export function SulatLogo({ size = 34 }) {
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
     >
-      {/* Apple HIG continuous monochrome app icon squircle */}
-      <rect x="4" y="4" width="56" height="56" rx="15" fill="#111111" />
+      {/* Apple HIG monochrome squircle */}
+      <rect width="64" height="64" rx="16" fill="#111111" />
       <rect
-        x="5"
-        y="5"
-        width="54"
-        height="54"
-        rx="14"
+        x="0.5"
+        y="0.5"
+        width="63"
+        height="63"
+        rx="15.5"
         stroke="#FFFFFF"
-        strokeOpacity="0.14"
-        strokeWidth="1"
+        strokeOpacity="0.12"
       />
-      {/* Crisp white fountain-pen nib mark */}
-      <path d="M32 14L43 33.5L37.5 46H26.5L21 33.5L32 14Z" fill="#FFFFFF" />
-      <path d="M32 15.5V31.5" stroke="#111111" strokeWidth="2.4" strokeLinecap="round" />
-      <circle cx="32" cy="33.5" r="2.7" fill="#111111" />
-      <rect x="26.5" y="47.5" width="11" height="2.8" rx="1.4" fill="#AEAEB2" />
+      {/* Option 6: Minimal Quill Curve tapering to ink drop */}
+      <path
+        d="M47 13C35 14 24 23 19 37L16.5 47.5L27 45C40 40 48 28 47 13Z"
+        fill="#FFFFFF"
+      />
+      <path
+        d="M16.5 47.5L43 18"
+        stroke="#111111"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M34 27L42 26"
+        stroke="#111111"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <circle cx="15" cy="50.5" r="2.2" fill="#FFFFFF" opacity="0.55" />
     </svg>
   );
 }
