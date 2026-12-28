@@ -7,7 +7,8 @@ import {
   LogIn,
   LogOut,
   ExternalLink,
-  Compass
+  Compass,
+  Download
 } from 'lucide-react';
 import {
   auth,
@@ -34,16 +35,18 @@ import {
 } from './lib/paperPresets.js';
 import { registerCustomFontFace } from './lib/fontEngine.js';
 import { SulatLogo } from './components/SulatLogo.jsx';
+import { LaunchSplash } from './components/LaunchSplash.jsx';
 import { OnboardingModal } from './components/OnboardingModal.jsx';
 import { NotesStudio } from './components/NotesStudio.jsx';
 import { FontStudio } from './components/FontStudio.jsx';
 import { ParsingScanner } from './components/ParsingScanner.jsx';
 import { PrinterCalibration } from './components/PrinterCalibration.jsx';
 
-const ONBOARDING_FLAG_KEY = 'sulat_onboarding_v2_done';
+const ONBOARDING_FLAG_KEY = 'sulat_onboarding_v3_done';
 
 export function App() {
-  const [activeTab, setActiveTab] = useState('notes'); // 'notes' | 'fonts' | 'scanner' | 'calibration'
+  const [showSplash, setShowSplash] = useState(true);
+  const [activeTab, setActiveTab] = useState('notes');
   const [fontStudioMode, setFontStudioMode] = useState('template');
   const [showOnboarding, setShowOnboarding] = useState(() => {
     try {
@@ -52,6 +55,32 @@ export function App() {
       return true;
     }
   });
+
+  // PWA install prompt handling
+  const [installPromptEvent, setInstallPromptEvent] = useState(null);
+  const [showInstallModal, setShowInstallModal] = useState(false);
+
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPromptEvent(e);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+  }, []);
+
+  const handleInstallPwa = async () => {
+    if (installPromptEvent) {
+      installPromptEvent.prompt();
+      const choice = await installPromptEvent.userChoice;
+      if (choice?.outcome === 'accepted') {
+        showToast('Sulat installed to your device.');
+      }
+      setInstallPromptEvent(null);
+      return;
+    }
+    setShowInstallModal(true);
+  };
 
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
@@ -65,7 +94,12 @@ export function App() {
   const [compiledFontMap, setCompiledFontMap] = useState({});
 
   // Active working editor states
-  const [currentNote, setCurrentNote] = useState({ ...SAMPLE_LECTURE_NOTE, id: null });
+  const [currentNote, setCurrentNote] = useState({
+    ...SAMPLE_LECTURE_NOTE,
+    id: null,
+    canvasElements: [],
+    canvasJson: '[]'
+  });
   const [currentCalibration, setCurrentCalibration] = useState(
     createDefaultCalibration('yellow_legal')
   );
@@ -163,7 +197,6 @@ export function App() {
     };
   }, [savedFonts]);
 
-  // Unified font list combining user's custom compiled fonts + built-in starter fonts
   const allFonts = useMemo(() => {
     const customList = savedFonts
       .filter((f) => compiledFontMap[f.id])
@@ -182,7 +215,7 @@ export function App() {
     try {
       window.localStorage.setItem(ONBOARDING_FLAG_KEY, '1');
     } catch {
-      // ignore storage errors
+      // ignore
     }
     setShowOnboarding(false);
   };
@@ -190,8 +223,17 @@ export function App() {
   const handleCompleteOnboarding = ({ paperPreset, startPath }) => {
     dismissOnboarding();
     if (paperPreset) {
-      setCurrentNote((prev) => ({ ...prev, paperPreset }));
-      setCurrentCalibration(createDefaultCalibration(paperPreset));
+      const cal = createDefaultCalibration(paperPreset);
+      setCurrentNote((prev) => ({
+        ...prev,
+        paperPreset,
+        marginTopMm: cal.marginTopMm,
+        marginBottomMm: cal.marginBottomMm,
+        marginLeftMm: cal.marginLeftMm,
+        marginRightMm: cal.marginRightMm,
+        lineSpacingMm: cal.lineSpacingMm
+      }));
+      setCurrentCalibration(cal);
     }
     if (startPath === 'fonts_template') {
       setFontStudioMode('template');
@@ -204,10 +246,9 @@ export function App() {
     } else {
       setActiveTab('notes');
     }
-    showToast('Workspace configured for your paper format.');
+    showToast('Sulat is ready for your paper format.');
   };
 
-  // Deferred sign-in helper: prompts Google Sign-In on first save if unauthenticated
   const ensureSignedIn = async () => {
     if (auth.currentUser) return auth.currentUser;
     try {
@@ -238,14 +279,14 @@ export function App() {
     showToast('Signed out.');
   };
 
-  // Notes CRUD
-  const handleSaveNote = async () => {
+  const handleSaveNote = async (noteOverride = null) => {
+    const targetNote = noteOverride || currentNote;
     const activeUser = await ensureSignedIn();
     if (!activeUser) return;
     setSavingNote(true);
     try {
       const saved = await saveNoteDoc(activeUser.uid, {
-        ...currentNote,
+        ...targetNote,
         calibrationId: currentCalibration?.id || ''
       });
       setCurrentNote(saved);
@@ -261,7 +302,14 @@ export function App() {
     try {
       await deleteNoteDoc(noteId);
       if (currentNote.id === noteId) {
-        setCurrentNote({ ...SAMPLE_LECTURE_NOTE, id: null, title: 'Untitled Note', content: '' });
+        setCurrentNote({
+          ...SAMPLE_LECTURE_NOTE,
+          id: null,
+          title: 'Untitled Note',
+          content: '',
+          canvasElements: [],
+          canvasJson: '[]'
+        });
       }
       showToast('Note deleted.');
     } catch (err) {
@@ -269,7 +317,6 @@ export function App() {
     }
   };
 
-  // Custom Fonts CRUD
   const handleSaveFont = async (fontData) => {
     const activeUser = await ensureSignedIn();
     if (!activeUser) return null;
@@ -298,7 +345,6 @@ export function App() {
     }
   };
 
-  // Calibrations CRUD
   const handleSaveCalibration = async () => {
     const activeUser = await ensureSignedIn();
     if (!activeUser) return;
@@ -334,11 +380,19 @@ export function App() {
     const found = savedCalibrations.find((c) => c.id === calId);
     if (found) {
       setCurrentCalibration(found);
-      setCurrentNote((prev) => ({ ...prev, paperPreset: found.paperPreset, calibrationId: found.id }));
+      setCurrentNote((prev) => ({
+        ...prev,
+        paperPreset: found.paperPreset,
+        calibrationId: found.id,
+        marginTopMm: found.marginTopMm,
+        marginBottomMm: found.marginBottomMm,
+        marginLeftMm: found.marginLeftMm,
+        marginRightMm: found.marginRightMm,
+        lineSpacingMm: found.lineSpacingMm
+      }));
     }
   };
 
-  // Scans CRUD
   const handleSaveScan = async (scanData) => {
     const activeUser = await ensureSignedIn();
     if (!activeUser) return;
@@ -375,6 +429,8 @@ export function App() {
 
   return (
     <div className="app-shell">
+      {showSplash && <LaunchSplash onDone={() => setShowSplash(false)} />}
+
       <header className="topbar">
         <a
           href="#notes"
@@ -436,6 +492,16 @@ export function App() {
         </nav>
 
         <div className="topbar-actions">
+          <button
+            id="btn-install-app"
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={handleInstallPwa}
+            title="Install or download Sulat"
+          >
+            <Download size={14} /> Get App
+          </button>
+
           <button
             id="btn-open-guide"
             type="button"
@@ -515,7 +581,9 @@ export function App() {
                 ...SAMPLE_LECTURE_NOTE,
                 id: null,
                 title: 'Untitled Lecture Note',
-                content: ''
+                content: '',
+                canvasElements: [],
+                canvasJson: '[]'
               })
             }
             onSaveNote={handleSaveNote}
@@ -527,6 +595,7 @@ export function App() {
             onSelectCalibration={handleSelectCalibrationById}
             onOpenCalibrationTab={() => setActiveTab('calibration')}
             onOpenFontStudioTab={() => setActiveTab('fonts')}
+            onNotify={showToast}
           />
         )}
 
@@ -569,12 +638,18 @@ export function App() {
               setCurrentNote((prev) => ({
                 ...prev,
                 paperPreset: currentCalibration.paperPreset,
-                calibrationId: currentCalibration.id || ''
+                calibrationId: currentCalibration.id || '',
+                marginTopMm: currentCalibration.marginTopMm,
+                marginBottomMm: currentCalibration.marginBottomMm,
+                marginLeftMm: currentCalibration.marginLeftMm,
+                marginRightMm: currentCalibration.marginRightMm,
+                lineSpacingMm: currentCalibration.lineSpacingMm
               }));
               setActiveTab('notes');
-              showToast('Calibration applied to Notes Studio.');
+              showToast('Calibration & margins applied to Notes Studio.');
             }}
             savingCalibration={savingCalibration}
+            onNotify={showToast}
           />
         )}
       </main>
@@ -615,14 +690,70 @@ export function App() {
         </button>
       </nav>
 
-      {showOnboarding && (
+      {/* Proper Full-Screen Animated iOS Onboarding */}
+      {!showSplash && showOnboarding && (
         <OnboardingModal
           initialPaperPreset={currentNote.paperPreset}
           user={user}
+          canInstallPwa={Boolean(installPromptEvent)}
+          onInstallPwa={handleInstallPwa}
           onSignIn={handleManualSignIn}
           onComplete={handleCompleteOnboarding}
           onSkip={dismissOnboarding}
         />
+      )}
+
+      {/* Install / Download Sulat Modal */}
+      {showInstallModal && (
+        <div className="onboarding-backdrop" role="dialog" aria-modal="true" onClick={() => setShowInstallModal(false)}>
+          <div className="onboarding-sheet" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+            <div className="onboarding-body">
+              <div style={{ marginBottom: 12 }}>
+                <SulatLogo size={42} />
+              </div>
+              <div className="onboarding-kicker">Install &amp; Download</div>
+              <h2 className="onboarding-title" style={{ fontSize: '1.35rem' }}>
+                Get Sulat on any device
+              </h2>
+              <p className="onboarding-desc" style={{ marginBottom: 14 }}>
+                Sulat runs as an installable standalone app on iOS, Android, macOS, and Windows — or download the complete source package.
+              </p>
+
+              <div className="onboarding-list" style={{ marginBottom: 16 }}>
+                <div className="onboarding-option" style={{ cursor: 'default' }}>
+                  <div>
+                    <div className="onboarding-option-title">iPhone / iPad (iOS Safari)</div>
+                    <div className="onboarding-option-sub">
+                      Tap <strong>Share</strong> → <strong>Add to Home Screen</strong> for the full iOS launch experience.
+                    </div>
+                  </div>
+                </div>
+                <div className="onboarding-option" style={{ cursor: 'default' }}>
+                  <div>
+                    <div className="onboarding-option-title">Windows / Mac / Android (Chrome &amp; Edge)</div>
+                    <div className="onboarding-option-sub">
+                      Click the <strong>Install App</strong> icon in the address bar to install Sulat natively.
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <a
+                  href="https://github.com/kaeyoo/sulat/archive/refs/heads/main.zip"
+                  className="btn btn-primary"
+                  style={{ flex: 1 }}
+                  download
+                >
+                  <Download size={14} /> Download Source (.zip)
+                </a>
+                <button type="button" className="btn" onClick={() => setShowInstallModal(false)}>
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {toast && (

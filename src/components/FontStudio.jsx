@@ -10,7 +10,8 @@ import {
   Eraser,
   CheckCircle2,
   FileImage,
-  RotateCcw
+  RotateCcw,
+  AlertCircle
 } from 'lucide-react';
 import {
   TEMPLATE_CHARS,
@@ -24,6 +25,7 @@ import {
   generateSampleFilledTemplateDataUrl
 } from '../lib/fontEngine.js';
 import { printGlyphTemplate } from '../lib/printEngine.js';
+import { validateFont, validateImageFile } from '../lib/validation.js';
 
 export function FontStudio({
   initialCaptureMode = 'template',
@@ -166,6 +168,11 @@ export function FontStudio({
 
   const handleLoadImageFile = (file) => {
     if (!file) return;
+    const err = validateImageFile(file);
+    if (err) {
+      onNotify(err, true);
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = reader.result;
@@ -361,14 +368,24 @@ export function FontStudio({
     }
   };
 
+  const fontValidation = validateFont({
+    name: fontName,
+    glyphCount: capturedCount,
+    glyphs,
+    letterSpacing,
+    slantDeg,
+    strokeWeight,
+    baselineOffset
+  });
+
   const handleSaveCurrentFont = async () => {
-    if (capturedCount === 0) {
-      onNotify('Capture or draw at least one letter before saving your font.', true);
+    if (!fontValidation.valid) {
+      onNotify(fontValidation.firstError, true);
       return;
     }
     const saved = await onSaveFont({
       id: fontId,
-      name: fontName.trim() || 'My Sulat Handwriting',
+      name: fontName.trim(),
       sourceType: captureMode === 'draw' ? 'drawn' : captureMode,
       glyphCount: capturedCount,
       glyphs,
@@ -383,19 +400,19 @@ export function FontStudio({
   };
 
   const handleDownloadTtf = () => {
-    if (capturedCount === 0) {
-      onNotify('Capture or draw characters first to compile a .ttf font file.', true);
+    if (!fontValidation.valid) {
+      onNotify(fontValidation.firstError, true);
       return;
     }
     downloadCompiledFont({
-      name: fontName,
+      name: fontName.trim(),
       glyphs,
       letterSpacing,
       slantDeg,
       strokeWeight,
       baselineOffset
     });
-    onNotify(`Downloaded ${fontName.replace(/\s+/g, '_')}.ttf!`);
+    onNotify(`Downloaded ${fontName.trim().replace(/\s+/g, '_')}.ttf!`);
   };
 
   return (
@@ -420,7 +437,7 @@ export function FontStudio({
             id="btn-download-ttf"
             type="button"
             className="btn"
-            disabled={capturedCount === 0}
+            disabled={!fontValidation.valid}
             onClick={handleDownloadTtf}
           >
             <Download size={15} /> Export .TTF
@@ -428,14 +445,21 @@ export function FontStudio({
           <button
             id="btn-save-font"
             type="button"
-            className="btn btn-stamp"
-            disabled={savingFont || capturedCount === 0}
+            className="btn btn-primary"
+            disabled={savingFont || !fontValidation.valid}
             onClick={handleSaveCurrentFont}
           >
             <Save size={15} /> {savingFont ? 'Saving…' : fontId ? 'Update Font' : 'Save Custom Font'}
           </button>
         </div>
       </div>
+
+      {!fontValidation.valid && (fontName.trim() === '' || fontValidation.errors.size) && (
+        <div className="validation-banner" role="alert">
+          <AlertCircle size={15} />
+          <span>{fontValidation.errors.name || fontValidation.errors.size}</span>
+        </div>
+      )}
 
       <div className="font-studio-layout">
         {/* Left Capture & Tuning Column */}

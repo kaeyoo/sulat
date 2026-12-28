@@ -7,7 +7,8 @@ import {
   ArrowRight,
   Save,
   Trash2,
-  ClipboardCheck
+  ClipboardCheck,
+  AlertCircle
 } from 'lucide-react';
 import {
   runNoteOcr,
@@ -15,6 +16,7 @@ import {
   countWords,
   SAMPLE_SCAN_TEXT
 } from '../lib/noteParser.js';
+import { validateScannerFile, validateScan } from '../lib/validation.js';
 
 const PARSE_MODES = [
   { id: 'lecture', label: 'Lecture Notes', desc: 'Clean numbered headings & pad-ready bullets' },
@@ -38,13 +40,27 @@ export function ParsingScanner({
   const [imagePreview, setImagePreview] = useState(null);
   const [ocrState, setOcrState] = useState({ running: false, status: '', progress: 0, confidence: null });
 
+  const parsedWordCount = countWords(parsedText);
+  const scanValidation = validateScan({
+    title,
+    rawText: rawText || parsedText,
+    parsedText,
+    wordCount: parsedWordCount
+  });
+
   const handleFileUpload = async (file) => {
     if (!file) return;
-    const baseTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+    const fileErr = validateScannerFile(file);
+    if (fileErr) {
+      onNotify(fileErr, true);
+      return;
+    }
+
+    const baseTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 140);
     setTitle(baseTitle || 'Scanned Note');
 
     if (file.type.startsWith('text/') || /\.(txt|md)$/i.test(file.name)) {
-      const text = await file.text();
+      const text = (await file.text()).slice(0, 25000);
       setImagePreview(null);
       setRawText(text);
       const formatted = formatParsedNote(text, mode, baseTitle);
@@ -62,8 +78,13 @@ export function ParsingScanner({
         const result = await runNoteOcr(file, (prog) => {
           setOcrState((prev) => ({ ...prev, ...prog, running: true }));
         });
-        setRawText(result.rawText);
-        const formatted = formatParsedNote(result.rawText, mode, baseTitle);
+        if (!result.rawText.trim()) {
+          setOcrState({ running: false, status: 'No text detected', progress: 100, confidence: 0 });
+          onNotify('No readable text detected in this photo. Try a sharper, brighter shot.', true);
+          return;
+        }
+        setRawText(result.rawText.slice(0, 25000));
+        const formatted = formatParsedNote(result.rawText, mode, baseTitle).slice(0, 25000);
         setParsedText(formatted);
         setOcrState({
           running: false,
@@ -78,10 +99,7 @@ export function ParsingScanner({
         setOcrState({ running: false, status: 'OCR failed', progress: 0, confidence: null });
         onNotify(`Could not scan image: ${err.message}`, true);
       }
-      return;
     }
-
-    onNotify('Please upload an image (PNG/JPG/WEBP) or a .txt / .md note file.', true);
   };
 
   const handleApplyParse = (nextMode = mode, sourceText = rawText) => {
@@ -101,20 +119,19 @@ export function ParsingScanner({
   };
 
   const handleSaveCurrentScan = async () => {
-    if (!parsedText.trim()) {
-      onNotify('Scan an image or paste text to parse first.', true);
+    if (!scanValidation.valid) {
+      onNotify(scanValidation.firstError, true);
       return;
     }
     await onSaveScan({
-      title: title.trim() || 'Scanned Note',
+      title: title.trim(),
       mode,
       rawText: rawText || parsedText,
       parsedText,
-      wordCount: countWords(parsedText)
+      wordCount: parsedWordCount
     });
   };
 
-  const parsedWordCount = countWords(parsedText);
   const estYellowPadPages = Math.max(1, Math.ceil(parsedWordCount / 185));
 
   return (
@@ -123,7 +140,7 @@ export function ParsingScanner({
         <div>
           <h1 className="workspace-title">Parsing Scanner</h1>
           <p className="workspace-subtitle">
-            Upload photos of lecture slides, printed handouts, whiteboards, or messy notes — extract, structure, and send straight to yellow pad in your handwriting.
+            Upload photos of lecture slides, printed handouts, whiteboards, or messy notes — extract, structure, and send straight to pad paper in your handwriting.
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -133,8 +150,8 @@ export function ParsingScanner({
           <button
             id="btn-save-scan"
             type="button"
-            className="btn btn-ink"
-            disabled={savingScan || !parsedText.trim()}
+            className="btn btn-primary"
+            disabled={savingScan || !scanValidation.valid}
             onClick={handleSaveCurrentScan}
           >
             <Save size={15} /> {savingScan ? 'Saving…' : 'Save Scan'}
@@ -142,14 +159,21 @@ export function ParsingScanner({
           <button
             id="btn-send-to-notes"
             type="button"
-            className="btn btn-stamp"
+            className="btn btn-primary"
             disabled={!parsedText.trim()}
-            onClick={() => onSendToNotes({ title, content: parsedText })}
+            onClick={() => onSendToNotes({ title: title.trim() || 'Scanned Lecture Notes', content: parsedText })}
           >
             Send to Notes Studio <ArrowRight size={15} />
           </button>
         </div>
       </div>
+
+      {!scanValidation.valid && (title.trim() === '' || scanValidation.errors.wordCount || scanValidation.errors.parsedText && parsedText.length > 0) && (
+        <div className="validation-banner" role="alert">
+          <AlertCircle size={15} />
+          <span>{scanValidation.firstError}</span>
+        </div>
+      )}
 
       <div className="scanner-layout">
         {/* Left Upload, Mode & History */}

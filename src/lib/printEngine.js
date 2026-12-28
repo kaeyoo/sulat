@@ -9,7 +9,7 @@ export function seededUnit(seed) {
 }
 
 /**
- * Compute how many lines fit on a physical page given the calibration profile.
+ * Compute how many lines fit on a physical page given the effective margins & ruling pitch.
  */
 export function getLinesPerPage(calibration) {
   const printableHeight =
@@ -17,19 +17,51 @@ export function getLinesPerPage(calibration) {
   return Math.max(4, Math.floor(printableHeight / Math.max(4, calibration.lineSpacingMm)));
 }
 
+let measureCtx = null;
+function getMeasureContext() {
+  if (typeof document === 'undefined') return null;
+  if (!measureCtx) {
+    const c = document.createElement('canvas');
+    measureCtx = c.getContext('2d');
+  }
+  return measureCtx;
+}
+
 /**
- * Wrap note text cleanly onto physical ruled lines using accurate character-width estimation
- * based on fontSizePt, wordSpacing, and physical printable width in millimeters.
+ * Measure and wrap note text cleanly onto physical ruled lines so text NEVER overflows the right margin!
+ * Uses real browser Canvas text metrics scaled to physical millimeters with safety padding.
  */
-export function paginateNoteLines(note, calibration) {
+export function paginateNoteLines(note, calibration, activeFont = null) {
+  // Leave 4mm inside left/right boundaries so handwritten loops never touch or spill over margins
   const printableWidthMm = Math.max(
-    45,
-    calibration.paperWidthMm - calibration.marginLeftMm - calibration.marginRightMm
+    36,
+    calibration.paperWidthMm - calibration.marginLeftMm - calibration.marginRightMm - 5.5
   );
-  // 1 pt = 0.35278 mm. Typical handwritten character average width ≈ 0.44 * fontSizeMm
-  const fontSizeMm = (note.fontSizePt || 14) * 0.35278;
-  const avgCharMm = Math.max(1.5, fontSizeMm * 0.45 * ((note.wordSpacing || 100) / 100) * 0.94);
-  const maxCharsPerLine = Math.max(16, Math.floor(printableWidthMm / avgCharMm));
+  const fontSizeMm = (note.fontSizePt || 14) * 0.35278 * (activeFont?.sizeMultiplier || 1);
+  const wordSpacingScale = (note.wordSpacing || 100) / 100;
+
+  const ctx = getMeasureContext();
+  const fontFamily = activeFont?.isCustom
+    ? `'${activeFont.cssFamily}', 'Kalam', cursive`
+    : activeFont?.cssFamily || "'Kalam', cursive";
+
+  // Measure using 10px = 1mm virtual scale for high precision
+  const measureScale = 10;
+  if (ctx) {
+    ctx.font = `${(fontSizeMm * measureScale).toFixed(2)}px ${fontFamily}`;
+  }
+
+  const measureLineMm = (str) => {
+    if (!str) return 0;
+    if (ctx) {
+      const basePx = ctx.measureText(str).width;
+      const spaceCount = (str.match(/ /g) || []).length;
+      const extraSpacePx = spaceCount * Math.max(0, wordSpacingScale - 1) * fontSizeMm * 0.26 * measureScale;
+      // Slight 1.04 safety factor accounts for per-word jitter/rotation & browser font variance
+      return ((basePx + extraSpacePx) / measureScale) * 1.04;
+    }
+    return str.length * fontSizeMm * 0.49 * wordSpacingScale;
+  };
 
   const logicalLines = [];
   const paragraphs = (note.content || '').replace(/\r\n/g, '\n').split('\n');
@@ -45,9 +77,8 @@ export function paginateNoteLines(note, calibration) {
 
     for (const word of words) {
       const candidate = current.trim().length === 0 ? `${leadingSpaces}${word}` : `${current} ${word}`;
-      if (candidate.length > maxCharsPerLine && current.trim().length > 0) {
+      if (measureLineMm(candidate) > printableWidthMm && current.trim().length > 0) {
         logicalLines.push(current);
-        // Slight hanging indent for bullet items
         const isBullet = /^[-•*]\s/.test(para.trim());
         current = isBullet ? `  ${word}` : word;
       } else {
@@ -69,7 +100,7 @@ export function paginateNoteLines(note, calibration) {
     }
   }
 
-  return { pages, linesPerPage, maxCharsPerLine, totalLines: logicalLines.length };
+  return { pages, linesPerPage, totalLines: logicalLines.length };
 }
 
 /**
@@ -101,7 +132,6 @@ function triggerIframePrint(htmlString) {
     }
   };
 
-  // Wait for custom fonts & Google fonts inside iframe before opening print dialog
   if (iframe.contentWindow.document.fonts && iframe.contentWindow.document.fonts.ready) {
     iframe.contentWindow.document.fonts.ready.then(() => setTimeout(runPrint, 220));
   } else {
@@ -138,33 +168,93 @@ function renderHumanizedLineHtml(text, lineIndex, note) {
     .join('');
 }
 
+function renderCanvasElementsForPrint(elements, pageIndex, widthMm, heightMm, fontCss) {
+  const items = (elements || []).filter((el) => (el.page ?? 0) === pageIndex);
+  if (items.length === 0) return '';
+
+  const svgParts = items
+    .map((el) => {
+      const color = escapeHtml(el.color || '#111111');
+      const w = Number(el.widthMm || 0.65);
+      if (el.type === 'pen' || el.type === 'highlighter') {
+        const pts = el.points || [];
+        if (!pts.length) return '';
+        const d = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x} ${y}`).join(' ');
+        const op = el.type === 'highlighter' ? 0.16 : 0.92;
+        return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}" />`;
+      }
+      if (el.type === 'rect') {
+        const x = Math.min(el.x1, el.x2);
+        const y = Math.min(el.y1, el.y2);
+        const rw = Math.abs(el.x2 - el.x1);
+        const rh = Math.abs(el.y2 - el.y1);
+        return `<rect x="${x}" y="${y}" width="${rw}" height="${rh}" rx="1.1" fill="none" stroke="${color}" stroke-width="${w}" />`;
+      }
+      if (el.type === 'ellipse') {
+        const cx = (el.x1 + el.x2) / 2;
+        const cy = (el.y1 + el.y2) / 2;
+        const rx = Math.abs(el.x2 - el.x1) / 2;
+        const ry = Math.abs(el.y2 - el.y1) / 2;
+        return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="${color}" stroke-width="${w}" />`;
+      }
+      if (el.type === 'arrow') {
+        const dx = el.x2 - el.x1;
+        const dy = el.y2 - el.y1;
+        const angle = Math.atan2(dy, dx);
+        const head = Math.max(3.2, Math.min(6.5, Math.hypot(dx, dy) * 0.22));
+        const ax1 = el.x2 - head * Math.cos(angle - Math.PI / 6);
+        const ay1 = el.y2 - head * Math.sin(angle - Math.PI / 6);
+        const ax2 = el.x2 - head * Math.cos(angle + Math.PI / 6);
+        const ay2 = el.y2 - head * Math.sin(angle + Math.PI / 6);
+        return `<g fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"><path d="M ${el.x1} ${el.y1} L ${el.x2} ${el.y2}" /><path d="M ${ax1} ${ay1} L ${el.x2} ${el.y2} L ${ax2} ${ay2}" /></g>`;
+      }
+      if (el.type === 'callout') {
+        return `<text x="${el.x}" y="${el.y + 4}" fill="${color}" font-size="4.4" font-family="${escapeHtml(fontCss)}">${escapeHtml(el.text || '')}</text>`;
+      }
+      return '';
+    })
+    .join('');
+
+  return `<svg viewBox="0 0 ${widthMm} ${heightMm}" style="position:absolute;inset:0;width:100%;height:100%;overflow:visible;">${svgParts}</svg>`;
+}
+
 /**
- * Print the user's handwritten notes with millimeter-exact calibration alignment!
- * inkOnly = true -> Prints PURE INK ONLY onto physical yellow pad / pad paper loaded in printer!
- * inkOnly = false -> Prints simulated ruled paper + handwritten ink (for bond paper / PDF export).
+ * Print handwritten notes + Excalidraw sketches with millimeter-exact calibration alignment.
  */
-export function printNotesDocument({ note, calibration, paperPreset, activeFont, inkOnly = true }) {
-  const { pages, linesPerPage } = paginateNoteLines(note, calibration);
+export function printNotesDocument({
+  note,
+  calibration,
+  paperPreset,
+  activeFont,
+  canvasElements = [],
+  inkOnly = true
+}) {
+  const { pages, linesPerPage } = paginateNoteLines(note, calibration, activeFont);
   const customFontDataUrl = activeFont?.isCustom ? getCustomFontDataUrl(activeFont.cssFamily) : null;
   const customFontRule = customFontDataUrl
     ? `@font-face { font-family: '${activeFont.cssFamily}'; src: url('${customFontDataUrl}') format('truetype'); }`
     : '';
+
+  const fontCss = activeFont?.isCustom
+    ? `'${activeFont.cssFamily}', cursive`
+    : activeFont?.cssFamily || "'Kalam', cursive";
 
   const fontSizeMm = (note.fontSizePt || 14) * 0.35278 * (activeFont?.sizeMultiplier || 1);
   const wordGapEm = ((note.wordSpacing || 100) / 100) * 0.24;
 
   const pagesHtml = pages
     .map((lines, pageIdx) => {
-      const rulesHtml = !inkOnly && paperPreset.ruled
-        ? Array.from({ length: linesPerPage + 1 }, (_, i) => {
-            const top = (calibration.marginTopMm + i * calibration.lineSpacingMm).toFixed(2);
-            return `<div style="position:absolute;left:0;right:0;top:${top}mm;border-top:0.25mm solid ${paperPreset.ruleColor};"></div>`;
-          }).join('') +
-          `<div style="position:absolute;top:0;bottom:0;left:${calibration.marginLeftMm}mm;border-left:0.35mm solid ${paperPreset.marginRuleColor};"></div>` +
-          (paperPreset.doubleMargin
-            ? `<div style="position:absolute;top:0;bottom:0;left:${(calibration.marginLeftMm + 1.4).toFixed(2)}mm;border-left:0.25mm solid ${paperPreset.marginRuleColor};"></div>`
-            : '')
-        : '';
+      const rulesHtml =
+        !inkOnly && paperPreset.ruled
+          ? Array.from({ length: linesPerPage + 1 }, (_, i) => {
+              const top = (calibration.marginTopMm + i * calibration.lineSpacingMm).toFixed(2);
+              return `<div style="position:absolute;left:0;right:0;top:${top}mm;border-top:0.25mm solid #D1D1D6;"></div>`;
+            }).join('') +
+            `<div style="position:absolute;top:0;bottom:0;left:${calibration.marginLeftMm}mm;border-left:0.35mm solid #8E8E93;"></div>` +
+            (paperPreset.doubleMargin
+              ? `<div style="position:absolute;top:0;bottom:0;left:${(calibration.marginLeftMm + 1.4).toFixed(2)}mm;border-left:0.25mm solid #AEAEB2;"></div>`
+              : '')
+          : '';
 
       const headerHtml =
         note.showHeader && pageIdx === 0
@@ -191,12 +281,21 @@ export function printNotesDocument({ note, calibration, paperPreset, activeFont,
         })
         .join('');
 
+      const canvasSvg = renderCanvasElementsForPrint(
+        canvasElements,
+        pageIdx,
+        calibration.paperWidthMm,
+        calibration.paperHeightMm,
+        fontCss
+      );
+
       return `
-        <div class="sheet" style="background:${inkOnly ? '#ffffff' : paperPreset.bgColor};">
+        <div class="sheet" style="background:#ffffff;">
           ${rulesHtml}
           <div class="ink-layer" style="transform:translate(${calibration.offsetXMm}mm, ${calibration.offsetYMm}mm) scale(${(calibration.scaleX / 100).toFixed(4)}, ${(calibration.scaleY / 100).toFixed(4)}) rotate(${calibration.rotationDeg}deg);">
             ${headerHtml}
             ${linesHtml}
+            ${canvasSvg}
           </div>
         </div>
       `;
@@ -229,8 +328,8 @@ export function printNotesDocument({ note, calibration, paperPreset, activeFont,
       position: absolute;
       inset: 0;
       transform-origin: top left;
-      color: ${note.inkColor || '#1E1E1E'};
-      font-family: ${activeFont?.isCustom ? `'${activeFont.cssFamily}', cursive` : activeFont?.cssFamily || "'Kalam', cursive"};
+      color: ${note.inkColor || '#111111'};
+      font-family: ${fontCss};
       font-size: ${fontSizeMm.toFixed(2)}mm;
       word-spacing: ${wordGapEm.toFixed(3)}em;
     }
@@ -243,7 +342,151 @@ export function printNotesDocument({ note, calibration, paperPreset, activeFont,
 }
 
 /**
- * Print a minimal-ink precision Printer Alignment Calibration Test Sheet onto real physical paper!
+ * Export the current page (ruled lines + handwritten text + Excalidraw sketches) as a crisp high-res PNG!
+ */
+export function exportPageToPng({
+  note,
+  calibration,
+  paperPreset,
+  activeFont,
+  lines,
+  pageIndex,
+  linesPerPage,
+  canvasElements = []
+}) {
+  const dpiScale = 6; // 6 px per mm (~152 DPI crisp export)
+  const w = Math.round(calibration.paperWidthMm * dpiScale);
+  const h = Math.round(calibration.paperHeightMm * dpiScale);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, w, h);
+
+  if (paperPreset.ruled) {
+    ctx.strokeStyle = '#D1D1D6';
+    ctx.lineWidth = Math.max(1, 0.25 * dpiScale);
+    for (let i = 0; i <= linesPerPage; i++) {
+      const y = (calibration.marginTopMm + i * calibration.lineSpacingMm) * dpiScale;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#8E8E93';
+    ctx.lineWidth = Math.max(1, 0.35 * dpiScale);
+    ctx.beginPath();
+    ctx.moveTo(calibration.marginLeftMm * dpiScale, 0);
+    ctx.lineTo(calibration.marginLeftMm * dpiScale, h);
+    ctx.stroke();
+  }
+
+  const fontCss = activeFont?.isCustom
+    ? `'${activeFont.cssFamily}', cursive`
+    : activeFont?.cssFamily || "'Kalam', cursive";
+  const fontSizePx = (note.fontSizePt || 14) * 0.35278 * (activeFont?.sizeMultiplier || 1) * dpiScale;
+
+  ctx.fillStyle = note.inkColor || '#111111';
+  ctx.font = `${fontSizePx}px ${fontCss}`;
+  ctx.textBaseline = 'alphabetic';
+
+  if (note.showHeader && pageIndex === 0) {
+    ctx.save();
+    ctx.font = `${fontSizePx * 0.82}px ${fontCss}`;
+    const hx = (calibration.marginLeftMm + 2) * dpiScale;
+    const hy = Math.max(8, calibration.marginTopMm - 10) * dpiScale;
+    if (note.studentName) ctx.fillText(`Name: ${note.studentName}`, hx, hy);
+    if (note.section) ctx.fillText(`Section: ${note.section}`, hx, hy + fontSizePx * 0.95);
+    ctx.textAlign = 'right';
+    const rx = (calibration.paperWidthMm - calibration.marginRightMm) * dpiScale;
+    if (note.noteDate) ctx.fillText(note.noteDate, rx, hy);
+    if (note.subject) ctx.fillText(note.subject, rx, hy + fontSizePx * 0.95);
+    ctx.restore();
+  }
+
+  lines.forEach((lineText, lIdx) => {
+    const baseY =
+      (calibration.marginTopMm +
+        (lIdx + 1) * calibration.lineSpacingMm +
+        (calibration.baselineShiftMm || 0) +
+        (activeFont?.baselineBiasMm || 0)) *
+      dpiScale;
+    ctx.fillText(lineText, (calibration.marginLeftMm + 2.2) * dpiScale, baseY);
+  });
+
+  // Render Excalidraw canvas strokes & shapes onto PNG
+  const pageEls = canvasElements.filter((el) => (el.page ?? 0) === pageIndex);
+  for (const el of pageEls) {
+    ctx.save();
+    ctx.strokeStyle = el.color || '#111111';
+    ctx.fillStyle = el.color || '#111111';
+    ctx.lineWidth = (el.widthMm || 0.65) * dpiScale;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (el.type === 'pen' || el.type === 'highlighter') {
+      ctx.globalAlpha = el.type === 'highlighter' ? 0.16 : 0.92;
+      const pts = el.points || [];
+      if (pts.length) {
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0] * dpiScale, pts[0][1] * dpiScale);
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i][0] * dpiScale, pts[i][1] * dpiScale);
+        }
+        ctx.stroke();
+      }
+    } else if (el.type === 'rect') {
+      ctx.strokeRect(
+        Math.min(el.x1, el.x2) * dpiScale,
+        Math.min(el.y1, el.y2) * dpiScale,
+        Math.abs(el.x2 - el.x1) * dpiScale,
+        Math.abs(el.y2 - el.y1) * dpiScale
+      );
+    } else if (el.type === 'ellipse') {
+      ctx.beginPath();
+      ctx.ellipse(
+        ((el.x1 + el.x2) / 2) * dpiScale,
+        ((el.y1 + el.y2) / 2) * dpiScale,
+        (Math.abs(el.x2 - el.x1) / 2) * dpiScale,
+        (Math.abs(el.y2 - el.y1) / 2) * dpiScale,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.stroke();
+    } else if (el.type === 'arrow') {
+      const x1 = el.x1 * dpiScale;
+      const y1 = el.y1 * dpiScale;
+      const x2 = el.x2 * dpiScale;
+      const y2 = el.y2 * dpiScale;
+      const angle = Math.atan2(y2 - y1, x2 - x1);
+      const head = Math.max(18, Math.min(36, Math.hypot(x2 - x1, y2 - y1) * 0.22));
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.moveTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+      ctx.stroke();
+    } else if (el.type === 'callout') {
+      ctx.font = `${4.4 * dpiScale}px ${fontCss}`;
+      ctx.fillText(el.text || '', el.x * dpiScale, (el.y + 4) * dpiScale);
+    }
+    ctx.restore();
+  }
+
+  const link = document.createElement('a');
+  const safeName = (note.title || 'sulat-note').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 48);
+  link.download = `${safeName}_page${pageIndex + 1}.png`;
+  link.href = canvas.toDataURL('image/png');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+/**
+ * Print a minimal-ink precision Printer Alignment Calibration Test Sheet onto real physical paper.
  */
 export function printCalibrationSheet({ calibration, paperPreset }) {
   const linesPerPage = getLinesPerPage(calibration);
@@ -259,29 +502,27 @@ export function printCalibrationSheet({ calibration, paperPreset }) {
         (calibration.baselineShiftMm || 0)
       ).toFixed(2);
       return `
-        <div style="position:absolute;left:${calibration.marginLeftMm}mm;top:${y}mm;width:${(calibration.paperWidthMm - calibration.marginLeftMm - calibration.marginRightMm).toFixed(1)}mm;border-top:0.25mm dashed #8E351C;"></div>
-        <div style="position:absolute;left:${(calibration.marginLeftMm + 2).toFixed(1)}mm;top:${(Number(y) - 4.4).toFixed(2)}mm;font-family:'Kalam',cursive;font-size:4.4mm;color:#1E1E1E;">
+        <div style="position:absolute;left:${calibration.marginLeftMm}mm;top:${y}mm;width:${(calibration.paperWidthMm - calibration.marginLeftMm - calibration.marginRightMm).toFixed(1)}mm;border-top:0.25mm dashed #111111;"></div>
+        <div style="position:absolute;left:${(calibration.marginLeftMm + 2).toFixed(1)}mm;top:${(Number(y) - 4.4).toFixed(2)}mm;font-family:'Kalam',cursive;font-size:4.4mm;color:#111111;">
           Line ${lineNum} — Baseline check: The quick brown fox jumps cleanly on line ${lineNum}.
         </div>
-        <div style="position:absolute;right:${calibration.marginRightMm}mm;top:${(Number(y) - 2.6).toFixed(2)}mm;font-family:monospace;font-size:2.4mm;color:#8E351C;">
+        <div style="position:absolute;right:${calibration.marginRightMm}mm;top:${(Number(y) - 2.6).toFixed(2)}mm;font-family:monospace;font-size:2.4mm;color:#111111;">
           L${lineNum} |
         </div>
       `;
     })
     .join('');
 
-  // Vertical millimeter ruler ticks (-5mm to +5mm around Line 1)
   const tickHtml = Array.from({ length: 11 }, (_, idx) => {
     const delta = idx - 5;
     const y = (calibration.marginTopMm + calibration.lineSpacingMm + delta).toFixed(2);
     const tickW = delta === 0 ? 7 : 4;
     return `
-      <div style="position:absolute;left:${Math.max(2, calibration.marginLeftMm - tickW - 1)}mm;top:${y}mm;width:${tickW}mm;border-top:${delta === 0 ? '0.4mm solid #8E351C' : '0.2mm solid #2C3E50'};"></div>
-      ${delta % 2 === 0 || delta === 0 ? `<div style="position:absolute;left:${Math.max(1, calibration.marginLeftMm - 14)}mm;top:${(Number(y) - 1.4).toFixed(2)}mm;font-family:monospace;font-size:2mm;color:#2C3E50;">${delta > 0 ? `+${delta}` : delta}</div>` : ''}
+      <div style="position:absolute;left:${Math.max(2, calibration.marginLeftMm - tickW - 1)}mm;top:${y}mm;width:${tickW}mm;border-top:${delta === 0 ? '0.4mm solid #111111' : '0.2mm solid #58585E'};"></div>
+      ${delta % 2 === 0 || delta === 0 ? `<div style="position:absolute;left:${Math.max(1, calibration.marginLeftMm - 14)}mm;top:${(Number(y) - 1.4).toFixed(2)}mm;font-family:monospace;font-size:2mm;color:#111111;">${delta > 0 ? `+${delta}` : delta}</div>` : ''}
     `;
   }).join('');
 
-  // 100mm physical scale verification bar
   const scaleBarY = Math.max(8, calibration.marginTopMm - 12);
 
   const html = `<!DOCTYPE html>
@@ -314,18 +555,14 @@ export function printCalibrationSheet({ calibration, paperPreset }) {
 <body>
   <div class="cal-page">
     <div class="cal-transform">
-      <!-- Top Margin Crosshair at Red Margin x Line 1 -->
-      <div style="position:absolute;left:${calibration.marginLeftMm}mm;top:${Math.max(2, calibration.marginTopMm - 6)}mm;height:${(calibration.paperHeightMm - calibration.marginTopMm - calibration.marginBottomMm + 8).toFixed(1)}mm;border-left:0.35mm solid #8E351C;"></div>
-      <div style="position:absolute;left:${Math.max(4, calibration.marginLeftMm - 8)}mm;top:${calibration.marginTopMm}mm;width:16mm;border-top:0.35mm solid #8E351C;"></div>
-
-      <!-- Calibration Metadata & 100mm Scale Ruler -->
-      <div style="position:absolute;left:${calibration.marginLeftMm + 3}mm;top:${scaleBarY - 6}mm;font-family:monospace;font-size:2.6mm;color:#2C3E50;">
+      <div style="position:absolute;left:${calibration.marginLeftMm}mm;top:${Math.max(2, calibration.marginTopMm - 6)}mm;height:${(calibration.paperHeightMm - calibration.marginTopMm - calibration.marginBottomMm + 8).toFixed(1)}mm;border-left:0.35mm solid #111111;"></div>
+      <div style="position:absolute;left:${Math.max(4, calibration.marginLeftMm - 8)}mm;top:${calibration.marginTopMm}mm;width:16mm;border-top:0.35mm solid #111111;"></div>
+      <div style="position:absolute;left:${calibration.marginLeftMm + 3}mm;top:${scaleBarY - 6}mm;font-family:monospace;font-size:2.6mm;color:#111111;">
         SULAT CALIBRATION • ${escapeHtml(paperPreset.name)} (${calibration.paperWidthMm}×${calibration.paperHeightMm}mm) • Offset (${calibration.offsetXMm >= 0 ? '+' : ''}${calibration.offsetXMm}mm, ${calibration.offsetYMm >= 0 ? '+' : ''}${calibration.offsetYMm}mm) • Pitch ${calibration.lineSpacingMm}mm • Scale ${calibration.scaleX}%/${calibration.scaleY}% • Skew ${calibration.rotationDeg}°
       </div>
-      <div style="position:absolute;left:${calibration.marginLeftMm + 3}mm;top:${scaleBarY}mm;width:100mm;height:2.4mm;border-bottom:0.35mm solid #2C3E50;border-left:0.35mm solid #2C3E50;border-right:0.35mm solid #2C3E50;">
-        <span style="position:absolute;right:1mm;top:-2.8mm;font-family:monospace;font-size:2.1mm;color:#2C3E50;">← Measure with ruler: exactly 100 mm →</span>
+      <div style="position:absolute;left:${calibration.marginLeftMm + 3}mm;top:${scaleBarY}mm;width:100mm;height:2.4mm;border-bottom:0.35mm solid #111111;border-left:0.35mm solid #111111;border-right:0.35mm solid #111111;">
+        <span style="position:absolute;right:1mm;top:-2.8mm;font-family:monospace;font-size:2.1mm;color:#111111;">← Measure with ruler: exactly 100 mm →</span>
       </div>
-
       ${tickHtml}
       ${checkMarksHtml}
     </div>
@@ -337,7 +574,7 @@ export function printCalibrationSheet({ calibration, paperPreset }) {
 }
 
 /**
- * Print the official Sulat A4 Handwriting Glyph Template Sheet (with 4 corner fiducials + non-photo cyan guides).
+ * Print the official Sulat A4 Handwriting Glyph Template Sheet.
  */
 export function printGlyphTemplate() {
   const cellsHtml = TEMPLATE_CHARS.map((ch) => {
@@ -366,28 +603,20 @@ export function printGlyphTemplate() {
       position: relative;
       width: 210mm;
       height: 297mm;
-      padding: 12mm 12mm 12mm 12mm;
+      padding: 12mm;
     }
     .header {
       display: flex;
       justify-content: space-between;
       align-items: flex-end;
       margin-bottom: 6mm;
-      border-bottom: 0.4mm solid #2C3E50;
+      border-bottom: 0.4mm solid #111111;
       padding-bottom: 3mm;
     }
-    .title { font-family: Georgia, serif; font-size: 16pt; font-weight: 700; color: #2C3E50; }
+    .title { font-size: 15pt; font-weight: 700; color: #111111; }
     .sub { font-size: 8.5pt; color: #555; margin-top: 1mm; }
-    .grid-wrap {
-      position: relative;
-      padding: 4.5mm;
-    }
-    .fid {
-      position: absolute;
-      width: 4.5mm;
-      height: 4.5mm;
-      background: #111111;
-    }
+    .grid-wrap { position: relative; padding: 4.5mm; }
+    .fid { position: absolute; width: 4.5mm; height: 4.5mm; background: #111111; }
     .fid.tl { top: 0; left: 0; }
     .fid.tr { top: 0; right: 0; }
     .fid.bl { bottom: 0; left: 0; }
@@ -400,12 +629,7 @@ export function printGlyphTemplate() {
       width: 100%;
       height: 244mm;
     }
-    .cell {
-      border: 0.35mm solid #8EC2E6;
-      display: flex;
-      flex-direction: column;
-      background: #fff;
-    }
+    .cell { border: 0.35mm solid #8EC2E6; display: flex; flex-direction: column; background: #fff; }
     .cell-head {
       height: 22%;
       background: #E2F1FB;
@@ -417,22 +641,10 @@ export function printGlyphTemplate() {
       justify-content: center;
       border-bottom: 0.25mm solid #A8D1EE;
     }
-    .cell-body {
-      position: relative;
-      flex: 1;
-    }
-    .guide-cap {
-      position: absolute; left: 1.5mm; right: 1.5mm; top: 18%;
-      border-top: 0.2mm dashed #C4E1F5;
-    }
-    .guide-x {
-      position: absolute; left: 1.5mm; right: 1.5mm; top: 44%;
-      border-top: 0.2mm dashed #C4E1F5;
-    }
-    .guide-base {
-      position: absolute; left: 1.5mm; right: 1.5mm; top: 76%;
-      border-top: 0.3mm solid #9AC9EA;
-    }
+    .cell-body { position: relative; flex: 1; }
+    .guide-cap { position: absolute; left: 1.5mm; right: 1.5mm; top: 18%; border-top: 0.2mm dashed #C4E1F5; }
+    .guide-x { position: absolute; left: 1.5mm; right: 1.5mm; top: 44%; border-top: 0.2mm dashed #C4E1F5; }
+    .guide-base { position: absolute; left: 1.5mm; right: 1.5mm; top: 76%; border-top: 0.3mm solid #9AC9EA; }
   </style>
 </head>
 <body>
@@ -440,9 +652,9 @@ export function printGlyphTemplate() {
     <div class="header">
       <div>
         <div class="title">Sulat — Handwriting Font Template</div>
-        <div class="sub">Write each character inside its box with a dark black or navy pen, resting letters on the solid blue baseline. Keep the 4 black corner squares visible when scanning or photographing.</div>
+        <div class="sub">Write each character inside its box with a dark black pen, resting letters on the solid blue baseline. Keep the 4 black corner squares visible when scanning or photographing.</div>
       </div>
-      <div style="font-size:8pt;color:#8E351C;font-weight:600;">A4 • 100% Scale</div>
+      <div style="font-size:8pt;color:#111111;font-weight:600;">A4 • 100% Scale</div>
     </div>
     <div class="grid-wrap">
       <div class="fid tl"></div>

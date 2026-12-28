@@ -57,6 +57,12 @@ service cloud.firestore {
         'slantVariance',
         'pressureVariance',
         'wordSpacing',
+        'marginTopMm',
+        'marginBottomMm',
+        'marginLeftMm',
+        'marginRightMm',
+        'lineSpacingMm',
+        'canvasJson',
         'createdAt',
         'updatedAt'
       ];
@@ -79,6 +85,12 @@ service cloud.firestore {
         && data.slantVariance is number && data.slantVariance >= 0 && data.slantVariance <= 100
         && data.pressureVariance is number && data.pressureVariance >= 0 && data.pressureVariance <= 100
         && data.wordSpacing is number && data.wordSpacing >= 50 && data.wordSpacing <= 200
+        && data.marginTopMm is number && data.marginTopMm >= 0 && data.marginTopMm <= 100
+        && data.marginBottomMm is number && data.marginBottomMm >= 0 && data.marginBottomMm <= 100
+        && data.marginLeftMm is number && data.marginLeftMm >= 0 && data.marginLeftMm <= 100
+        && data.marginRightMm is number && data.marginRightMm >= 0 && data.marginRightMm <= 100
+        && data.lineSpacingMm is number && data.lineSpacingMm >= 4 && data.lineSpacingMm <= 20
+        && data.canvasJson is string && data.canvasJson.size() <= 200000
         && data.createdAt is number && data.createdAt > 0
         && data.updatedAt is number && data.updatedAt >= data.createdAt;
     }

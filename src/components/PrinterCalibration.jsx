@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Printer,
   Save,
@@ -10,7 +10,8 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowRight,
-  ArrowLeft
+  ArrowLeft,
+  AlertCircle
 } from 'lucide-react';
 import {
   PAPER_PRESETS,
@@ -18,6 +19,7 @@ import {
   createDefaultCalibration
 } from '../lib/paperPresets.js';
 import { getLinesPerPage, printCalibrationSheet } from '../lib/printEngine.js';
+import { validateCalibration } from '../lib/validation.js';
 
 export function PrinterCalibration({
   calibration,
@@ -27,14 +29,16 @@ export function PrinterCalibration({
   onSaveCalibration,
   onDeleteCalibration,
   onApplyToNotes,
-  savingCalibration
+  savingCalibration,
+  onNotify
 }) {
-  const [focusZone, setFocusZone] = useState('full'); // 'full' | 'top' | 'middle' | 'bottom'
+  const [focusZone, setFocusZone] = useState('full');
   const [showOverlayGrid, setShowOverlayGrid] = useState(true);
 
   const paperPreset =
     PAPER_PRESETS[calibration.paperPreset] || PAPER_PRESETS.yellow_legal;
   const linesPerPage = getLinesPerPage(calibration);
+  const calValidation = useMemo(() => validateCalibration(calibration), [calibration]);
 
   const updateField = (key, value) => {
     onChangeCalibration({ ...calibration, [key]: value });
@@ -74,17 +78,15 @@ export function PrinterCalibration({
     });
   };
 
-  // Visual calibration simulator geometry
   const zoomScale = focusZone === 'full' ? 0.72 : 1.55;
   const pxPerMm = 3.5 * zoomScale;
-  const sheetW = calibration.paperWidthMm * pxPerMm;
-  const sheetH = calibration.paperHeightMm * pxPerMm;
+  const sheetW = Math.max(50, Math.min(350, Number(calibration.paperWidthMm) || 215.9)) * pxPerMm;
+  const sheetH = Math.max(50, Math.min(450, Number(calibration.paperHeightMm) || 330.2)) * pxPerMm;
 
   const checkLines = [1, 5, 10, 15, 20, 25, Math.min(30, linesPerPage)].filter(
     (n, idx, arr) => n <= linesPerPage && arr.indexOf(n) === idx
   );
 
-  // Scroll offset for focused loupe zone
   let viewportShiftY = 0;
   if (focusZone === 'top') viewportShiftY = -(calibration.marginTopMm - 18) * pxPerMm;
   if (focusZone === 'middle') {
@@ -107,29 +109,50 @@ export function PrinterCalibration({
           <button
             id="btn-print-calibration"
             type="button"
-            className="btn btn-stamp"
-            onClick={() => printCalibrationSheet({ calibration, paperPreset })}
+            className="btn btn-primary"
+            disabled={!calValidation.valid}
+            onClick={() => {
+              if (!calValidation.valid) {
+                onNotify?.(calValidation.firstError, true);
+                return;
+              }
+              printCalibrationSheet({ calibration, paperPreset });
+            }}
           >
             <Printer size={15} /> Test-Print Calibration Sheet
           </button>
           <button
             id="btn-save-calibration"
             type="button"
-            className="btn btn-ink"
-            disabled={savingCalibration}
-            onClick={onSaveCalibration}
+            className="btn btn-primary"
+            disabled={savingCalibration || !calValidation.valid}
+            onClick={() => {
+              if (!calValidation.valid) {
+                onNotify?.(calValidation.firstError, true);
+                return;
+              }
+              onSaveCalibration();
+            }}
           >
             <Save size={15} /> {savingCalibration ? 'Saving…' : calibration.id ? 'Update Profile' : 'Save Profile'}
           </button>
           <button
             type="button"
             className="btn"
+            disabled={!calValidation.valid}
             onClick={onApplyToNotes}
           >
             <Check size={15} /> Use in Notes Studio
           </button>
         </div>
       </div>
+
+      {!calValidation.valid && (
+        <div className="validation-banner" role="alert">
+          <AlertCircle size={15} />
+          <span>{calValidation.firstError}</span>
+        </div>
+      )}
 
       {/* 3-Step Physical Calibration Guide */}
       <div className="wizard-steps">

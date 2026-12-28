@@ -85,6 +85,31 @@
           "type": "number",
           "description": "Word spacing percentage (50-200)"
         },
+        "marginTopMm": {
+          "type": "number",
+          "description": "Per-note top header margin in millimeters (0-100)"
+        },
+        "marginBottomMm": {
+          "type": "number",
+          "description": "Per-note bottom margin in millimeters (0-100)"
+        },
+        "marginLeftMm": {
+          "type": "number",
+          "description": "Per-note left margin in millimeters (0-100)"
+        },
+        "marginRightMm": {
+          "type": "number",
+          "description": "Per-note right margin in millimeters (0-100)"
+        },
+        "lineSpacingMm": {
+          "type": "number",
+          "description": "Per-note ruled line spacing in millimeters (4-20)"
+        },
+        "canvasJson": {
+          "type": "string",
+          "description": "Serialized JSON array of Excalidraw-style vector strokes, shapes, and callout annotations",
+          "maxLength": 200000
+        },
         "createdAt": {
           "type": "number",
           "description": "Unix epoch milliseconds when created"
