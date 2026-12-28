@@ -69,6 +69,14 @@
           "type": "number",
           "description": "Handwriting size in points"
         },
+        "letterSkew": {
+          "type": "number",
+          "description": "Per-letter slant/skew in degrees (-20 to +20)"
+        },
+        "sizeVariance": {
+          "type": "number",
+          "description": "Alternate big and small per-character size variation (0-100)"
+        },
         "jitter": {
           "type": "number",
           "description": "Vertical baseline organic jitter intensity (0-100)"

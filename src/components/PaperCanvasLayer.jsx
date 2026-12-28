@@ -1,4 +1,6 @@
 import React, { useRef, useState } from 'react';
+import { OrganicText } from './OrganicText.jsx';
+import { sanitizePaperText } from '../lib/validation.js';
 
 /**
  * Excalidraw-style interactive vector canvas layer operating in exact physical millimeter coordinates.
@@ -327,7 +329,9 @@ export function PaperCanvasLayer({
                 style={{ fontFamily: activeFontFamily, color: c.color || '#111111' }}
                 onChange={(e) =>
                   onChangeElements(
-                    elements.map((el) => (el.id === c.id ? { ...el, text: e.target.value } : el))
+                    elements.map((el) =>
+                      el.id === c.id ? { ...el, text: sanitizePaperText(e.target.value, 80) } : el
+                    )
                   )
                 }
                 onBlur={() => setEditingCalloutId(null)}
@@ -336,7 +340,9 @@ export function PaperCanvasLayer({
                 }}
               />
             ) : (
-              <span>{c.text || 'Note'}</span>
+              <span>
+                <OrganicText text={c.text || 'Note'} lineIndex={pageIndex + 100} pxPerMm={pxPerMm} />
+              </span>
             )}
           </div>
         );

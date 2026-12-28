@@ -53,6 +53,8 @@ service cloud.firestore {
         'paperPreset',
         'inkColor',
         'fontSizePt',
+        'letterSkew',
+        'sizeVariance',
         'jitter',
         'slantVariance',
         'pressureVariance',
@@ -81,6 +83,8 @@ service cloud.firestore {
         && isValidPaperPreset(data.paperPreset)
         && data.inkColor is string && data.inkColor.matches('^#[0-9a-fA-F]{6}$')
         && data.fontSizePt is number && data.fontSizePt >= 8 && data.fontSizePt <= 36
+        && data.letterSkew is number && data.letterSkew >= -20 && data.letterSkew <= 20
+        && data.sizeVariance is number && data.sizeVariance >= 0 && data.sizeVariance <= 100
         && data.jitter is number && data.jitter >= 0 && data.jitter <= 100
         && data.slantVariance is number && data.slantVariance >= 0 && data.slantVariance <= 100
         && data.pressureVariance is number && data.pressureVariance >= 0 && data.pressureVariance <= 100

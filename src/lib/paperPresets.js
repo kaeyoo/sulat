@@ -195,6 +195,45 @@ export function createDefaultCalibration(presetId = 'yellow_legal') {
   };
 }
 
+export const HANDWRITING_PRESETS = [
+  {
+    id: 'neat',
+    name: 'Neat',
+    letterSkew: -2,
+    sizeVariance: 16,
+    jitter: 14,
+    slantVariance: 12,
+    pressureVariance: 14
+  },
+  {
+    id: 'natural',
+    name: 'Natural',
+    letterSkew: -5,
+    sizeVariance: 36,
+    jitter: 30,
+    slantVariance: 26,
+    pressureVariance: 24
+  },
+  {
+    id: 'lecture',
+    name: 'Fast Notes',
+    letterSkew: -10,
+    sizeVariance: 54,
+    jitter: 44,
+    slantVariance: 42,
+    pressureVariance: 34
+  },
+  {
+    id: 'backhand',
+    name: 'Backhand',
+    letterSkew: 8,
+    sizeVariance: 40,
+    jitter: 32,
+    slantVariance: 30,
+    pressureVariance: 26
+  }
+];
+
 export const SAMPLE_LECTURE_NOTE = {
   title: 'Readings in Philippine History — Primary Sources',
   subject: 'GE 102 • History',
@@ -206,9 +245,11 @@ export const SAMPLE_LECTURE_NOTE = {
   fontId: 'builtin_kalam',
   inkColor: '#111111',
   fontSizePt: 14,
-  jitter: 28,
-  slantVariance: 24,
-  pressureVariance: 22,
+  letterSkew: -5,
+  sizeVariance: 36,
+  jitter: 30,
+  slantVariance: 26,
+  pressureVariance: 24,
   wordSpacing: 100,
   content: `LESSON 2: DISTINCTION OF PRIMARY AND SECONDARY SOURCES
 

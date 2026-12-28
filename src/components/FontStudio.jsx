@@ -25,7 +25,8 @@ import {
   generateSampleFilledTemplateDataUrl
 } from '../lib/fontEngine.js';
 import { printGlyphTemplate } from '../lib/printEngine.js';
-import { validateFont, validateImageFile } from '../lib/validation.js';
+import { validateFont, validateImageFile, sanitizePaperText } from '../lib/validation.js';
+import { OrganicText } from './OrganicText.jsx';
 
 export function FontStudio({
   initialCaptureMode = 'template',
@@ -800,7 +801,8 @@ export function FontStudio({
                 className="input"
                 style={{ marginBottom: 10 }}
                 value={previewSentence}
-                onChange={(e) => setPreviewSentence(e.target.value)}
+                maxLength={240}
+                onChange={(e) => setPreviewSentence(sanitizePaperText(e.target.value, 240))}
                 placeholder="Type any sentence to test your handwriting font…"
               />
 
@@ -812,9 +814,16 @@ export function FontStudio({
                     : "'Kalam', cursive"
                 }}
               >
-                {capturedCount === 0
-                  ? 'Upload a filled template, past handwritten note, or sketch letters on the Draw Pad to see your custom font render here in real time.'
-                  : previewSentence}
+                {capturedCount === 0 ? (
+                  'Upload a filled template, past handwritten note, or sketch letters on the Draw Pad to see your custom font render here in real time.'
+                ) : (
+                  <OrganicText
+                    text={previewSentence}
+                    lineIndex={1}
+                    note={{ letterSkew: slantDeg || -4, sizeVariance: 36, jitter: 28, slantVariance: 24, pressureVariance: 22 }}
+                    pxPerMm={3.0}
+                  />
+                )}
               </div>
             </div>
           </div>

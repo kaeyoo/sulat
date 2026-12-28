@@ -353,7 +353,7 @@ body,
   width: 100%;
   max-width: 1460px;
   margin: 0 auto;
-  padding: 24px 28px 48px;
+  padding: 14px 22px 28px;
 }
 
 /* Apple Large Title Header */
@@ -1834,6 +1834,210 @@ input[type='range'] {
   }
 
   .ios-ob-mini-sheet-stage {
+    display: none;
+  }
+}
+
+/* ===== Zero-Scroll Sticky Apple Studio Inspector ===== */
+.studio-viewport-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.notes-studio-split {
+  display: grid;
+  grid-template-columns: 332px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.notes-studio-split.focus-mode {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 980px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.studio-inspector {
+  position: sticky;
+  top: 74px;
+  max-height: calc(100vh - 92px);
+  display: flex;
+  flex-direction: column;
+}
+
+.inspector-tabbar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  padding: 6px;
+  background: var(--bg-grouped);
+  border-bottom: 0.5px solid var(--separator-strong);
+  flex-shrink: 0;
+}
+
+.inspector-tab-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 4px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--label-secondary);
+  font-family: var(--font-system);
+  font-size: 0.68rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.inspector-tab-btn:hover {
+  color: var(--label-primary);
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.inspector-tab-btn.active {
+  background: #ffffff;
+  color: #111111;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.09);
+}
+
+.inspector-scroll-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+}
+
+.inspector-pane {
+  display: flex;
+  flex-direction: column;
+}
+
+.preset-pill-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.preset-pill {
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 0.5px solid var(--separator-strong);
+  background: var(--bg-grouped);
+  color: var(--label-secondary);
+  font-family: var(--font-system);
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.preset-pill:hover {
+  color: #111111;
+  background: var(--bg-secondary);
+}
+
+.preset-pill.active {
+  background: #111111;
+  border-color: #111111;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.disclosure-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 0.5px solid var(--separator-strong);
+  background: var(--bg-grouped);
+  color: var(--label-primary);
+  font-family: var(--font-system);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.disclosure-btn:hover {
+  background: var(--bg-secondary);
+}
+
+.disclosure-body {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-grouped);
+  border: 0.5px solid var(--separator);
+}
+
+.apple-icon-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 8px;
+  border: 0.5px solid var(--separator-strong);
+  background: #ffffff;
+  color: #111111;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.apple-icon-btn:hover:not(:disabled) {
+  background: var(--bg-secondary);
+}
+
+.apple-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.apple-icon-btn.active {
+  background: #111111;
+  border-color: #111111;
+  color: #ffffff;
+}
+
+.studio-paper-desk {
+  position: sticky;
+  top: 74px;
+  height: calc(100vh - 92px);
+}
+
+.studio-paper-stage {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  padding: 20px 18px 28px;
+}
+
+@media (max-width: 980px) {
+  .notes-studio-split {
+    grid-template-columns: 1fr;
+  }
+
+  .studio-inspector,
+  .studio-paper-desk {
+    position: static;
+    height: auto;
+    max-height: none;
+  }
+
+  .studio-paper-stage {
+    min-height: 520px;
+  }
+
+  .tool-label-text {
     display: none;
   }
 }

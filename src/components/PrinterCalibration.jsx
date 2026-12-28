@@ -20,6 +20,7 @@ import {
 } from '../lib/paperPresets.js';
 import { getLinesPerPage, printCalibrationSheet } from '../lib/printEngine.js';
 import { validateCalibration } from '../lib/validation.js';
+import { OrganicText } from './OrganicText.jsx';
 
 export function PrinterCalibration({
   calibration,
@@ -705,7 +706,11 @@ export function PrinterCalibration({
                             whiteSpace: 'nowrap'
                           }}
                         >
-                          Line {lineNum} — Baseline test: letters should rest smoothly on rule #{lineNum}.
+                          <OrganicText
+                            text={`Line ${lineNum} — Baseline test: letters should rest smoothly on rule #${lineNum}.`}
+                            lineIndex={lineNum}
+                            pxPerMm={pxPerMm}
+                          />
                         </div>
                       </React.Fragment>
                     );

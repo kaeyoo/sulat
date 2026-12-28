@@ -147,23 +147,79 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+/**
+ * Compute deterministic per-character organic handwriting transforms:
+ * - Anti-repetition hashing (lineIndex + charIndex + charCode + prevCharCode) so repeated letters
+ *   like "ee", "ll", "ss", "oo" NEVER look mechanically identical on paper
+ * - letterSkew (-20..+20 deg) + per-letter slant drift
+ * - sizeVariance (0..100%) alternating bigger & smaller letter scale
+ * - subtle per-character horizontal kerning drift (dxMm) + baseline bounce (dyMm)
+ * - subtle pen ink pressure opacity variance
+ */
+export function computeCharTransform(lineIndex, charIndex, note = {}, char = '', prevChar = '') {
+  const code = char ? char.charCodeAt(0) : 65;
+  const prevCode = prevChar ? prevChar.charCodeAt(0) : 0;
+  const isRepeat = Boolean(char && prevChar && char.toLowerCase() === prevChar.toLowerCase());
+  const seed = (lineIndex + 1) * 1009 + (charIndex + 1) * 73 + code * 17 + prevCode * 7;
+
+  // Enforce a subtle minimum human micro-variation floor so letters on paper never look robotically cloned
+  const jitterStrength = Math.max(0.12, (note.jitter ?? 30) / 100);
+  const slantStrength = Math.max(0.12, (note.slantVariance ?? 26) / 100);
+  const pressureStrength = Math.max(0.1, (note.pressureVariance ?? 24) / 100);
+  const sizeStrength = Math.max(0.15, (note.sizeVariance ?? 36) / 100);
+  const baseSkew = Number(note.letterSkew ?? -5);
+
+  // Organic baseline wave + per-character micro-bounce (extra nudge on consecutive identical letters)
+  const wordWave = Math.sin(charIndex * 0.48 + lineIndex * 1.7) * 0.3 * jitterStrength;
+  const repeatBounce = isRepeat ? (charIndex % 2 === 0 ? 0.24 : -0.24) : 0;
+  const dyMm = wordWave + (seededUnit(seed) - 0.5) * 0.98 * jitterStrength + repeatBounce;
+
+  // Per-letter rotation & slant/skew
+  const rotDeg =
+    (seededUnit(seed + 11) - 0.5) * 4.2 * slantStrength + (isRepeat ? (charIndex % 2 === 0 ? 1.1 : -1.1) : 0);
+  const skewDeg =
+    baseSkew +
+    (seededUnit(seed + 19) - 0.5) * 5.2 * slantStrength +
+    (isRepeat ? (charIndex % 2 === 0 ? -1.4 : 1.4) : 0);
+
+  // Alternating big & small letter rhythm combined with organic noise
+  const alternateBias = charIndex % 2 === 0 ? 0.62 : -0.62;
+  const repeatSizeFlip = isRepeat ? (charIndex % 2 === 0 ? 0.35 : -0.35) : 0;
+  const organicNoise = (seededUnit(seed + 29) - 0.5) * 1.15;
+  const scale = Math.max(
+    0.76,
+    Math.min(1.26, 1 + (alternateBias + repeatSizeFlip + organicNoise) * 0.145 * sizeStrength)
+  );
+
+  // Subtle horizontal kerning variance (in em)
+  const kernEm = Number((((seededUnit(seed + 53) - 0.5) * 0.065) * Math.max(0.35, jitterStrength)).toFixed(3));
+
+  // Subtle ink pressure opacity variation
+  const opacity = Math.max(0.68, Math.min(1, 1 - seededUnit(seed + 41) * 0.24 * pressureStrength));
+
+  return { dyMm, rotDeg, skewDeg, scale, kernEm, opacity };
+}
+
 function renderHumanizedLineHtml(text, lineIndex, note) {
   if (!text) return '&nbsp;';
-  const jitterStrength = (note.jitter || 0) / 100;
-  const slantStrength = (note.slantVariance || 0) / 100;
-  const pressureStrength = (note.pressureVariance || 0) / 100;
   const tokens = text.split(/(\s+)/);
+  let charCursor = 0;
 
   return tokens
-    .map((tok, wIdx) => {
+    .map((tok) => {
       if (/^\s+$/.test(tok)) {
+        charCursor += tok.length;
         return tok.replace(/ /g, '&nbsp;');
       }
-      const seed = (lineIndex + 1) * 997 + (wIdx + 1) * 131;
-      const dy = ((seededUnit(seed) - 0.5) * 1.15 * jitterStrength).toFixed(2);
-      const rot = ((seededUnit(seed + 11) - 0.5) * 2.1 * slantStrength).toFixed(2);
-      const opacity = (1 - seededUnit(seed + 23) * 0.22 * pressureStrength).toFixed(2);
-      return `<span style="display:inline-block;transform:translateY(${dy}mm) rotate(${rot}deg);opacity:${opacity};">${escapeHtml(tok)}</span>`;
+      const chars = Array.from(tok);
+      const charsHtml = chars
+        .map((ch, i) => {
+          const prevCh = i > 0 ? chars[i - 1] : '';
+          const t = computeCharTransform(lineIndex, charCursor++, note, ch, prevCh);
+          return `<span style="display:inline-block;margin-right:${t.kernEm}em;transform:translateY(${t.dyMm.toFixed(2)}mm) rotate(${t.rotDeg.toFixed(2)}deg) skewX(${t.skewDeg.toFixed(1)}deg) scale(${t.scale.toFixed(3)});transform-origin:bottom center;opacity:${t.opacity.toFixed(2)};">${escapeHtml(ch)}</span>`;
+        })
+        .join('');
+      return `<span style="display:inline-block;white-space:nowrap;">${charsHtml}</span>`;
     })
     .join('');
 }
@@ -413,7 +469,27 @@ export function exportPageToPng({
         (calibration.baselineShiftMm || 0) +
         (activeFont?.baselineBiasMm || 0)) *
       dpiScale;
-    ctx.fillText(lineText, (calibration.marginLeftMm + 2.2) * dpiScale, baseY);
+    let cursorX = (calibration.marginLeftMm + 2.2) * dpiScale;
+    const globalLineIdx = pageIndex * linesPerPage + lIdx;
+    const extraSpacePx = Math.max(0, ((note.wordSpacing || 100) - 100) / 100) * fontSizePx * 0.24;
+
+    Array.from(lineText).forEach((ch, cIdx) => {
+      if (ch === ' ') {
+        cursorX += ctx.measureText(' ').width + extraSpacePx;
+        return;
+      }
+      const t = computeCharTransform(globalLineIdx, cIdx, note);
+      const chW = ctx.measureText(ch).width;
+      ctx.save();
+      ctx.translate(cursorX + chW * 0.5, baseY + t.dyMm * dpiScale);
+      ctx.rotate((t.rotDeg * Math.PI) / 180);
+      ctx.transform(1, 0, Math.tan((t.skewDeg * Math.PI) / 180), 1, 0, 0);
+      ctx.scale(t.scale, t.scale);
+      ctx.globalAlpha = t.opacity;
+      ctx.fillText(ch, -chW * 0.5, 0);
+      ctx.restore();
+      cursorX += chW * (0.94 + t.scale * 0.06);
+    });
   });
 
   // Render Excalidraw canvas strokes & shapes onto PNG

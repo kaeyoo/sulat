@@ -21,6 +21,41 @@ export function isValidHexColor(hex) {
   return typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex);
 }
 
+/**
+ * Strip invisible non-printable control characters while preserving tabs/newlines.
+ */
+export function sanitizePaperText(text, maxLen = LIMITS.NOTE_CONTENT_MAX) {
+  return String(text ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .slice(0, maxLen);
+}
+
+/**
+ * Validates that handwriting settings will not look mechanically uniform/typed on paper.
+ * Returns a gentle warning + naturalness score (0..100) so users can one-click Humanize.
+ */
+export function validateHandwritingNaturalness(note = {}) {
+  const sizeVar = Number(note.sizeVariance ?? 36);
+  const jitter = Number(note.jitter ?? 30);
+  const slant = Number(note.slantVariance ?? 26);
+  const pressure = Number(note.pressureVariance ?? 24);
+  const skew = Math.abs(Number(note.letterSkew ?? -5));
+
+  const score = Math.min(
+    100,
+    Math.round(sizeVar * 0.38 + jitter * 0.24 + slant * 0.2 + pressure * 0.14 + Math.min(12, skew) * 0.8)
+  );
+  const tooUniform = sizeVar < 12 && jitter < 12 && slant < 12;
+
+  return {
+    score,
+    tooUniform,
+    warning: tooUniform
+      ? 'Letters look too uniform. Increase Big/Small Letter Mix or Baseline Drift for natural handwriting.'
+      : null
+  };
+}
+
 export function validateImageFile(file) {
   if (!file) return 'No file selected.';
   const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
@@ -74,6 +109,16 @@ export function validateNote(note, paperWidthMm = 215.9, paperHeightMm = 330.2) 
   const wordSpacing = Number(note?.wordSpacing);
   if (!Number.isFinite(wordSpacing) || wordSpacing < 50 || wordSpacing > 200) {
     errors.wordSpacing = 'Word spacing must be between 50% and 200%.';
+  }
+
+  const letterSkew = Number(note?.letterSkew ?? 0);
+  if (!Number.isFinite(letterSkew) || letterSkew < -20 || letterSkew > 20) {
+    errors.letterSkew = 'Letter skew must be between -20° and +20°.';
+  }
+
+  const sizeVariance = Number(note?.sizeVariance ?? 0);
+  if (!Number.isFinite(sizeVariance) || sizeVariance < 0 || sizeVariance > 100) {
+    errors.sizeVariance = 'Alternate letter size variance must be between 0% and 100%.';
   }
 
   const mTop = Number(note?.marginTopMm);

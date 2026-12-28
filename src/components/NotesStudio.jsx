@@ -4,7 +4,6 @@ import {
   Save,
   Plus,
   Trash2,
-  SlidersHorizontal,
   Eye,
   FileText,
   Sparkles,
@@ -26,22 +25,39 @@ import {
   Download,
   RotateCcw,
   AlertCircle,
-  Ruler
+  Ruler,
+  BookOpen,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import {
   PAPER_PRESETS,
   PAPER_PRESET_LIST,
   INK_COLORS,
+  HANDWRITING_PRESETS,
   SAMPLE_LECTURE_NOTE
 } from '../lib/paperPresets.js';
 import {
   paginateNoteLines,
   printNotesDocument,
-  exportPageToPng,
-  seededUnit
+  exportPageToPng
 } from '../lib/printEngine.js';
-import { validateNote, LIMITS } from '../lib/validation.js';
+import {
+  validateNote,
+  validateHandwritingNaturalness,
+  sanitizePaperText,
+  LIMITS
+} from '../lib/validation.js';
 import { PaperCanvasLayer } from './PaperCanvasLayer.jsx';
+import { OrganicText } from './OrganicText.jsx';
+
+const INSPECTOR_TABS = [
+  { id: 'write', label: 'Write', icon: FileText },
+  { id: 'style', label: 'Style', icon: Type },
+  { id: 'margins', label: 'Margins', icon: Ruler },
+  { id: 'saved', label: 'Notes', icon: BookOpen }
+];
 
 const CANVAS_TOOLS = [
   { id: 'text', label: 'Type', shortcut: 'T', icon: Type },
@@ -77,10 +93,12 @@ export function NotesStudio({
   onOpenFontStudioTab,
   onNotify
 }) {
+  const [inspectorTab, setInspectorTab] = useState('write'); // 'write' | 'style' | 'margins' | 'saved'
+  const [showAdvancedRhythm, setShowAdvancedRhythm] = useState(false);
   const [printMode, setPrintMode] = useState('ink_only'); // 'ink_only' | 'full_paper'
   const [showGuides, setShowGuides] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
-  const [zoom, setZoom] = useState(0.76);
+  const [zoom, setZoom] = useState(0.74);
   const [activePageIdx, setActivePageIdx] = useState(0);
 
   // Excalidraw-style canvas tools + Undo/Redo stack
@@ -92,12 +110,13 @@ export function NotesStudio({
 
   const paperPreset = PAPER_PRESETS[note.paperPreset] || PAPER_PRESETS.yellow_legal;
   const activeFont = allFonts.find((f) => f.id === note.fontId) || allFonts[0];
-
   const activeFontFamily = activeFont?.isCustom
     ? `'${activeFont.cssFamily}', 'Kalam', cursive`
     : activeFont?.cssFamily || "'Kalam', cursive";
 
-  // Parse persisted Excalidraw elements from note.canvasJson safely
+  const letterSkew = Number.isFinite(Number(note.letterSkew)) ? Number(note.letterSkew) : -5;
+  const sizeVariance = Number.isFinite(Number(note.sizeVariance)) ? Number(note.sizeVariance) : 36;
+
   const canvasElements = useMemo(() => {
     if (Array.isArray(note.canvasElements)) return note.canvasElements;
     if (typeof note.canvasJson === 'string' && note.canvasJson.trim()) {
@@ -116,11 +135,10 @@ export function NotesStudio({
       setUndoStack((prev) => [...prev.slice(-24), canvasElements]);
       setRedoStack([]);
     }
-    const serialized = JSON.stringify(nextElements);
     onChangeNote({
       ...note,
       canvasElements: nextElements,
-      canvasJson: serialized
+      canvasJson: JSON.stringify(nextElements)
     });
   };
 
@@ -140,7 +158,6 @@ export function NotesStudio({
     updateCanvasElements(next, false);
   };
 
-  // Keyboard shortcuts when not actively typing inside an input/textarea
   useEffect(() => {
     const onKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
@@ -169,7 +186,6 @@ export function NotesStudio({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  // Resolve effective margins: note-specific margins override paperPreset defaults, combined with active calibration offsets
   const marginTopMm = Number.isFinite(Number(note.marginTopMm))
     ? Number(note.marginTopMm)
     : activeCalibration?.paperPreset === note.paperPreset
@@ -224,37 +240,44 @@ export function NotesStudio({
     ]
   );
 
-  // Live validation across note fields + margins + canvas size
-  const validation = useMemo(
-    () =>
-      validateNote(
-        {
-          ...note,
-          marginTopMm,
-          marginBottomMm,
-          marginLeftMm,
-          marginRightMm,
-          lineSpacingMm,
-          canvasJson: JSON.stringify(canvasElements)
-        },
-        paperPreset.paperWidthMm,
-        paperPreset.paperHeightMm
-      ),
-    [
-      note,
+  const noteWithMetrics = useMemo(
+    () => ({
+      ...note,
+      letterSkew,
+      sizeVariance,
       marginTopMm,
       marginBottomMm,
       marginLeftMm,
       marginRightMm,
       lineSpacingMm,
-      canvasElements,
-      paperPreset
+      canvasJson: JSON.stringify(canvasElements)
+    }),
+    [
+      note,
+      letterSkew,
+      sizeVariance,
+      marginTopMm,
+      marginBottomMm,
+      marginLeftMm,
+      marginRightMm,
+      lineSpacingMm,
+      canvasElements
     ]
   );
 
+  const validation = useMemo(
+    () => validateNote(noteWithMetrics, paperPreset.paperWidthMm, paperPreset.paperHeightMm),
+    [noteWithMetrics, paperPreset]
+  );
+
+  const naturalness = useMemo(
+    () => validateHandwritingNaturalness(noteWithMetrics),
+    [noteWithMetrics]
+  );
+
   const { pages, linesPerPage, totalLines } = useMemo(
-    () => paginateNoteLines(note, effectiveCalibration, activeFont),
-    [note, effectiveCalibration, activeFont]
+    () => paginateNoteLines(noteWithMetrics, effectiveCalibration, activeFont),
+    [noteWithMetrics, effectiveCalibration, activeFont]
   );
 
   const safePageIdx = Math.min(activePageIdx, Math.max(0, pages.length - 1));
@@ -274,7 +297,7 @@ export function NotesStudio({
       return;
     }
     printNotesDocument({
-      note,
+      note: noteWithMetrics,
       calibration: effectiveCalibration,
       paperPreset,
       activeFont,
@@ -285,7 +308,7 @@ export function NotesStudio({
 
   const handleExportPng = () => {
     exportPageToPng({
-      note,
+      note: noteWithMetrics,
       calibration: effectiveCalibration,
       paperPreset,
       activeFont,
@@ -309,6 +332,17 @@ export function NotesStudio({
     onNotify?.(`Reset margins to ${paperPreset.name} defaults.`);
   };
 
+  const handleApplyPreset = (preset) => {
+    onChangeNote({
+      ...note,
+      letterSkew: preset.letterSkew,
+      sizeVariance: preset.sizeVariance,
+      jitter: preset.jitter,
+      slantVariance: preset.slantVariance,
+      pressureVariance: preset.pressureVariance
+    });
+  };
+
   const handleFormatHelper = (kind) => {
     const content = note.content || '';
     if (kind === 'bullets') {
@@ -316,7 +350,7 @@ export function NotesStudio({
         .split('\n')
         .map((line) => (line.trim() && !/^[-•*\d]/.test(line.trim()) ? `- ${line.trim()}` : line))
         .join('\n');
-      onChangeNote({ ...note, content: next });
+      onChangeNote({ ...note, content: sanitizePaperText(next) });
     } else if (kind === 'numbered') {
       let n = 1;
       const next = content
@@ -327,7 +361,7 @@ export function NotesStudio({
           return `${n++}. ${clean}`;
         })
         .join('\n');
-      onChangeNote({ ...note, content: next });
+      onChangeNote({ ...note, content: sanitizePaperText(next) });
     } else if (kind === 'date') {
       const today = new Date().toLocaleDateString('en-US', {
         month: 'short',
@@ -338,104 +372,17 @@ export function NotesStudio({
     }
   };
 
-  const renderHumanizedLine = (text, globalLineIndex) => {
-    if (!text) return '\u00A0';
-    const jitterStrength = (note.jitter || 0) / 100;
-    const slantStrength = (note.slantVariance || 0) / 100;
-    const pressureStrength = (note.pressureVariance || 0) / 100;
-    const tokens = text.split(/(\s+)/);
-
-    return tokens.map((tok, wIdx) => {
-      if (/^\s+$/.test(tok)) {
-        return <React.Fragment key={wIdx}>{tok.replace(/ /g, '\u00A0')}</React.Fragment>;
-      }
-      const seed = (globalLineIndex + 1) * 997 + (wIdx + 1) * 131;
-      const dyPx = (seededUnit(seed) - 0.5) * 1.15 * jitterStrength * pxPerMm;
-      const rot = (seededUnit(seed + 11) - 0.5) * 2.1 * slantStrength;
-      const opacity = 1 - seededUnit(seed + 23) * 0.22 * pressureStrength;
-
-      return (
-        <span
-          key={wIdx}
-          style={{
-            display: 'inline-block',
-            transform: `translateY(${dyPx.toFixed(2)}px) rotate(${rot.toFixed(2)}deg)`,
-            opacity: opacity.toFixed(2)
-          }}
-        >
-          {tok}
-        </span>
-      );
-    });
-  };
+  const renderHumanizedLine = (text, globalLineIndex) => (
+    <OrganicText
+      text={text}
+      lineIndex={globalLineIndex}
+      note={noteWithMetrics}
+      pxPerMm={pxPerMm}
+    />
+  );
 
   return (
-    <div>
-      <div className="workspace-header">
-        <div>
-          <h1 className="workspace-title">Notes Studio</h1>
-          <p className="workspace-subtitle">
-            Click directly on the paper to write or sketch like Excalidraw, dial in exact millimeter margins, and align-print onto physical pad paper.
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button
-            id="btn-new-note"
-            type="button"
-            className="btn"
-            onClick={() => {
-              onNewNote();
-              setUndoStack([]);
-              setRedoStack([]);
-              setActivePageIdx(0);
-            }}
-          >
-            <Plus size={15} /> New Note
-          </button>
-          <button
-            id="btn-export-png"
-            type="button"
-            className="btn"
-            onClick={handleExportPng}
-            title="Download current page as PNG"
-          >
-            <Download size={15} /> PNG
-          </button>
-          <button
-            id="btn-save-note"
-            type="button"
-            className="btn btn-primary"
-            onClick={() => {
-              if (!validation.valid) {
-                onNotify?.(validation.firstError, true);
-                return;
-              }
-              onSaveNote({
-                ...note,
-                marginTopMm,
-                marginBottomMm,
-                marginLeftMm,
-                marginRightMm,
-                lineSpacingMm,
-                canvasJson: JSON.stringify(canvasElements)
-              });
-            }}
-            disabled={savingNote || !validation.valid}
-          >
-            <Save size={15} /> {savingNote ? 'Saving…' : note.id ? 'Update Note' : 'Save Note'}
-          </button>
-          <button
-            id="btn-print-note"
-            type="button"
-            className="btn btn-primary"
-            onClick={handlePrint}
-          >
-            <Printer size={15} />{' '}
-            {printMode === 'ink_only' ? 'Print Ink on Real Paper' : 'Print Full Paper'}
-          </button>
-        </div>
-      </div>
-
+    <div className="studio-viewport-wrap">
       {!validation.valid && (
         <div className="validation-banner" role="alert">
           <AlertCircle size={15} />
@@ -443,324 +390,163 @@ export function NotesStudio({
         </div>
       )}
 
-      <div className={`notes-layout ${focusMode ? 'focus-mode' : ''}`}>
-        {/* Left Composition, Margins & Settings Column */}
+      <div className={`notes-studio-split ${focusMode ? 'focus-mode' : ''}`}>
+        {/* Compact Sticky Apple Inspector Panel — NEVER scrolls paper off screen! */}
         {!focusMode && (
-          <div className="notes-sidebar">
-            {/* Saved Notes Drawer */}
-            <div className="folio-card">
-              <div className="folio-section">
-                <div className="section-label">
-                  <span>Saved Notebook ({savedNotes.length})</span>
+          <aside className="studio-inspector folio-card" aria-label="Note inspector">
+            {/* Compact Apple SF-Symbol Icon Tab Bar */}
+            <div className="inspector-tabbar" role="tablist" aria-label="Inspector sections">
+              {INSPECTOR_TABS.map((t) => {
+                const Icon = t.icon;
+                const active = inspectorTab === t.id;
+                return (
                   <button
+                    key={t.id}
                     type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={() => {
-                      onChangeNote({
-                        ...SAMPLE_LECTURE_NOTE,
-                        id: null,
-                        canvasElements: [],
-                        canvasJson: '[]'
-                      });
-                      setActivePageIdx(0);
-                    }}
+                    role="tab"
+                    aria-selected={active}
+                    className={`inspector-tab-btn ${active ? 'active' : ''}`}
+                    onClick={() => setInspectorTab(t.id)}
                   >
-                    <Sparkles size={13} /> Sample Notes
+                    <Icon size={15} strokeWidth={active ? 2.2 : 1.8} />
+                    <span>{t.label}</span>
                   </button>
-                </div>
-                {savedNotes.length === 0 ? (
-                  <p className="helper-note" style={{ margin: 0 }}>
-                    Type or sketch on the paper and click <strong>Save Note</strong> to keep everything synced.
-                  </p>
-                ) : (
-                  <div className="saved-list">
-                    {savedNotes.map((item) => (
-                      <div
-                        key={item.id}
-                        className={`saved-item ${note.id === item.id ? 'active' : ''}`}
-                        onClick={() => {
-                          onSelectNote(item);
-                          setUndoStack([]);
-                          setRedoStack([]);
-                          setActivePageIdx(0);
-                        }}
-                      >
-                        <div style={{ minWidth: 0 }}>
-                          <div className="saved-item-title">{item.title || 'Untitled Note'}</div>
-                          <div className="saved-item-meta">
-                            {PAPER_PRESETS[item.paperPreset]?.shortName || 'Pad'} •{' '}
-                            {item.subject || 'General'}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-xs"
-                          title="Delete note"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteNote(item.id);
-                          }}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                );
+              })}
             </div>
 
-            {/* Note Content & Pad Header */}
-            <div className="folio-card">
-              <div className="folio-section">
-                <div className="section-label">
-                  <span>
-                    <FileText size={12} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                    Note Content
-                  </span>
-                  <span className="mono-val">
-                    {totalLines} lines • {pages.length} {pages.length === 1 ? 'page' : 'pages'}
-                  </span>
-                </div>
-
-                <div className="field" style={{ marginBottom: 10 }}>
-                  <label htmlFor="note-title">Note Title *</label>
-                  <input
-                    id="note-title"
-                    className={`input ${validation.errors.title ? 'input-error' : ''}`}
-                    value={note.title}
-                    maxLength={LIMITS.NOTE_TITLE_MAX}
-                    placeholder="e.g., Phil. History Lecture 3"
-                    onChange={(e) => onChangeNote({ ...note, title: e.target.value })}
-                  />
-                  {validation.errors.title && (
-                    <span className="field-error">{validation.errors.title}</span>
-                  )}
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: '0.8rem', fontWeight: 500, color: '#111111', cursor: 'pointer' }}>
+            <div className="inspector-scroll-body">
+              {/* TAB 1: WRITE */}
+              {inspectorTab === 'write' && (
+                <div className="inspector-pane">
+                  <div className="field" style={{ marginBottom: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <label htmlFor="note-title">Title *</label>
+                      <span className="mono-val">
+                        {totalLines}L • {pages.length}P
+                      </span>
+                    </div>
                     <input
-                      type="checkbox"
-                      checked={Boolean(note.showHeader)}
-                      onChange={(e) => onChangeNote({ ...note, showHeader: e.target.checked })}
+                      id="note-title"
+                      className={`input ${validation.errors.title ? 'input-error' : ''}`}
+                      value={note.title}
+                      maxLength={LIMITS.NOTE_TITLE_MAX}
+                      placeholder="Lecture title…"
+                      onChange={(e) => onChangeNote({ ...note, title: e.target.value })}
                     />
-                    School Pad Header (Name / Section / Date)
-                  </label>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={() => handleFormatHelper('date')}
-                  >
-                    Today
-                  </button>
-                </div>
+                    {validation.errors.title && (
+                      <span className="field-error">{validation.errors.title}</span>
+                    )}
+                  </div>
 
-                {note.showHeader && (
-                  <div className="field-grid" style={{ marginBottom: 10 }}>
-                    <div className="field">
-                      <label htmlFor="note-student">Name</label>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', fontWeight: 500, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(note.showHeader)}
+                        onChange={(e) => onChangeNote({ ...note, showHeader: e.target.checked })}
+                      />
+                      Pad Header (Name / Date)
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => handleFormatHelper('date')}
+                    >
+                      Today
+                    </button>
+                  </div>
+
+                  {note.showHeader && (
+                    <div className="field-grid" style={{ marginBottom: 10 }}>
                       <input
                         id="note-student"
                         className="input"
+                        placeholder="Name"
                         value={note.studentName || ''}
                         maxLength={LIMITS.NOTE_NAME_MAX}
                         onChange={(e) => onChangeNote({ ...note, studentName: e.target.value })}
                       />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="note-section">Section</label>
                       <input
                         id="note-section"
                         className="input"
+                        placeholder="Section"
                         value={note.section || ''}
                         maxLength={LIMITS.NOTE_SECTION_MAX}
                         onChange={(e) => onChangeNote({ ...note, section: e.target.value })}
                       />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="note-subject">Subject</label>
                       <input
                         id="note-subject"
                         className="input"
+                        placeholder="Subject"
                         value={note.subject || ''}
                         maxLength={LIMITS.NOTE_SUBJECT_MAX}
                         onChange={(e) => onChangeNote({ ...note, subject: e.target.value })}
                       />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="note-date">Date</label>
                       <input
                         id="note-date"
                         className="input"
+                        placeholder="Date"
                         value={note.noteDate || ''}
                         maxLength={LIMITS.NOTE_DATE_MAX}
                         onChange={(e) => onChangeNote({ ...note, noteDate: e.target.value })}
                       />
                     </div>
-                  </div>
-                )}
+                  )}
 
-                <div className="field">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <label htmlFor="note-body">Typed Notes</label>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-xs"
-                        onClick={() => handleFormatHelper('bullets')}
-                      >
-                        • Bullets
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-xs"
-                        onClick={() => handleFormatHelper('numbered')}
-                      >
-                        1. List
-                      </button>
+                  <div className="field" style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <label htmlFor="note-body">Notes</label>
+                      <div style={{ display: 'flex', gap: 2 }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          onClick={() => handleFormatHelper('bullets')}
+                        >
+                          • Bullets
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          onClick={() => handleFormatHelper('numbered')}
+                        >
+                          1. List
+                        </button>
+                      </div>
+                    </div>
+                    <textarea
+                      id="note-body"
+                      className={`textarea ${validation.errors.content ? 'input-error' : ''}`}
+                      rows={13}
+                      value={note.content}
+                      maxLength={LIMITS.NOTE_CONTENT_MAX}
+                      placeholder="Type here or click directly on the paper…"
+                      onChange={(e) => onChangeNote({ ...note, content: e.target.value })}
+                    />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 3 }}>
+                      <span className="helper-note">Click sheet to edit inline</span>
+                      <span className="mono-val">
+                        {(note.content || '').length.toLocaleString()} / 25k
+                      </span>
                     </div>
                   </div>
-                  <textarea
-                    id="note-body"
-                    className={`textarea ${validation.errors.content ? 'input-error' : ''}`}
-                    rows={8}
-                    value={note.content}
-                    maxLength={LIMITS.NOTE_CONTENT_MAX}
-                    placeholder="Type here or click directly on the paper sheet to write…"
-                    onChange={(e) => onChangeNote({ ...note, content: e.target.value })}
-                  />
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 2 }}>
-                    <span className="helper-note">Tip: Click the paper sheet to type inline.</span>
-                    <span className="mono-val">
-                      {(note.content || '').length.toLocaleString()} / {LIMITS.NOTE_CONTENT_MAX.toLocaleString()}
-                    </span>
-                  </div>
                 </div>
-              </div>
-            </div>
+              )}
 
-            {/* Dedicated Paper Margin Settings Card */}
-            <div className="folio-card">
-              <div className="folio-section">
-                <div className="section-label">
-                  <span>
-                    <Ruler size={12} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                    Margin &amp; Ruling Settings (mm)
-                  </span>
-                  <button type="button" className="btn btn-ghost btn-xs" onClick={handleResetMargins}>
-                    <RotateCcw size={12} /> Reset
-                  </button>
-                </div>
-
-                {(validation.errors.marginsHorizontal || validation.errors.marginsVertical) && (
-                  <div className="field-error" style={{ marginBottom: 8 }}>
-                    {validation.errors.marginsHorizontal || validation.errors.marginsVertical}
-                  </div>
-                )}
-
-                <div className="field-grid" style={{ marginBottom: 10 }}>
-                  <div className="field">
-                    <label htmlFor="margin-top">Top Header (mm)</label>
-                    <input
-                      id="margin-top"
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={0.5}
-                      className={`input ${validation.errors.marginTopMm ? 'input-error' : ''}`}
-                      value={marginTopMm}
-                      onChange={(e) =>
-                        onChangeNote({ ...note, marginTopMm: Number(e.target.value) })
-                      }
-                    />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="margin-bottom">Bottom Margin (mm)</label>
-                    <input
-                      id="margin-bottom"
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={0.5}
-                      className={`input ${validation.errors.marginBottomMm ? 'input-error' : ''}`}
-                      value={marginBottomMm}
-                      onChange={(e) =>
-                        onChangeNote({ ...note, marginBottomMm: Number(e.target.value) })
-                      }
-                    />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="margin-left">Left Margin (mm)</label>
-                    <input
-                      id="margin-left"
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={0.5}
-                      className={`input ${validation.errors.marginLeftMm ? 'input-error' : ''}`}
-                      value={marginLeftMm}
-                      onChange={(e) =>
-                        onChangeNote({ ...note, marginLeftMm: Number(e.target.value) })
-                      }
-                    />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="margin-right">Right Margin (mm)</label>
-                    <input
-                      id="margin-right"
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={0.5}
-                      className={`input ${validation.errors.marginRightMm ? 'input-error' : ''}`}
-                      value={marginRightMm}
-                      onChange={(e) =>
-                        onChangeNote({ ...note, marginRightMm: Number(e.target.value) })
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="slider-row">
-                  <div className="slider-head">
-                    <span>Ruled Line Spacing</span>
-                    <span className="mono-val">{lineSpacingMm} mm</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={5}
-                    max={14}
-                    step={0.1}
-                    value={lineSpacingMm}
-                    onChange={(e) =>
-                      onChangeNote({ ...note, lineSpacingMm: Number(e.target.value) })
-                    }
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Paper, Font & Humanizer Controls */}
-            <div className="folio-card">
-              <div className="folio-section">
-                <div className="section-label">
-                  <span>
-                    <SlidersHorizontal size={12} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                    Handwriting &amp; Paper Style
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={onOpenFontStudioTab}
-                  >
-                    + Make My Font
-                  </button>
-                </div>
-
-                <div className="field-grid" style={{ marginBottom: 12 }}>
-                  <div className="field">
-                    <label htmlFor="note-font">Handwriting Font</label>
+              {/* TAB 2: STYLE & REALISTIC HANDWRITING */}
+              {inspectorTab === 'style' && (
+                <div className="inspector-pane">
+                  <div className="field" style={{ marginBottom: 12 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <label htmlFor="note-font">Handwriting Font</label>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={onOpenFontStudioTab}
+                      >
+                        + Create Mine
+                      </button>
+                    </div>
                     <select
                       id="note-font"
                       className="select"
@@ -775,7 +561,214 @@ export function NotesStudio({
                     </select>
                   </div>
 
-                  <div className="field">
+                  {/* Ink Tone Swatches */}
+                  <div className="field" style={{ marginBottom: 14 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <label>Ink Tone</label>
+                      <span className="mono-val">
+                        {INK_COLORS.find((c) => c.hex === note.inkColor)?.name || note.inkColor}
+                      </span>
+                    </div>
+                    <div className="ink-swatches">
+                      {INK_COLORS.map((swatch) => (
+                        <button
+                          key={swatch.id}
+                          type="button"
+                          className={`ink-swatch ${note.inkColor === swatch.hex ? 'active' : ''}`}
+                          style={{ background: swatch.hex }}
+                          title={swatch.name}
+                          aria-label={swatch.name}
+                          onClick={() => onChangeNote({ ...note, inkColor: swatch.hex })}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 1-Tap Handwriting Realism Presets */}
+                  <div className="field" style={{ marginBottom: 14 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <label>Realism Preset</label>
+                      <span className="mono-val">Naturalness {naturalness.score}%</span>
+                    </div>
+                    <div className="preset-pill-grid">
+                      {HANDWRITING_PRESETS.map((p) => {
+                        const isMatch =
+                          letterSkew === p.letterSkew && sizeVariance === p.sizeVariance;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className={`preset-pill ${isMatch ? 'active' : ''}`}
+                            onClick={() => handleApplyPreset(p)}
+                          >
+                            {p.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {naturalness.tooUniform && (
+                      <div
+                        style={{
+                          marginTop: 8,
+                          padding: '8px 10px',
+                          borderRadius: 10,
+                          background: 'var(--bg-grouped)',
+                          border: '0.5px solid #111111',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8
+                        }}
+                      >
+                        <span style={{ fontSize: '0.73rem', color: '#111111', lineHeight: 1.35 }}>
+                          {naturalness.warning}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-primary"
+                          onClick={() => handleApplyPreset(HANDWRITING_PRESETS[1])}
+                        >
+                          Humanize
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Primary Realism Sliders (Live beside paper!) */}
+                  <div className="slider-row">
+                    <div className="slider-head">
+                      <span>Writing Size</span>
+                      <span className="mono-val">{note.fontSizePt} pt</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={24}
+                      step={0.5}
+                      value={note.fontSizePt}
+                      onChange={(e) => onChangeNote({ ...note, fontSizePt: Number(e.target.value) })}
+                    />
+                  </div>
+
+                  <div className="slider-row">
+                    <div className="slider-head">
+                      <span>Letter Skew (Slant)</span>
+                      <span className="mono-val">
+                        {letterSkew > 0 ? `+${letterSkew}°` : `${letterSkew}°`}
+                      </span>
+                    </div>
+                    <input
+                      id="slider-letter-skew"
+                      type="range"
+                      min={-18}
+                      max={18}
+                      step={1}
+                      value={letterSkew}
+                      onChange={(e) => onChangeNote({ ...note, letterSkew: Number(e.target.value) })}
+                    />
+                  </div>
+
+                  <div className="slider-row">
+                    <div className="slider-head">
+                      <span>Big / Small Letter Mix</span>
+                      <span className="mono-val">{sizeVariance}%</span>
+                    </div>
+                    <input
+                      id="slider-size-variance"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={2}
+                      value={sizeVariance}
+                      onChange={(e) => onChangeNote({ ...note, sizeVariance: Number(e.target.value) })}
+                    />
+                  </div>
+
+                  {/* Collapsible Fine-Tune Rhythm (keeps inspector compact & calm!) */}
+                  <button
+                    type="button"
+                    className="disclosure-btn"
+                    onClick={() => setShowAdvancedRhythm((v) => !v)}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <SlidersHorizontal size={13} /> Fine-Tune Ink &amp; Rhythm
+                    </span>
+                    {showAdvancedRhythm ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  </button>
+
+                  {showAdvancedRhythm && (
+                    <div className="disclosure-body">
+                      <div className="slider-row">
+                        <div className="slider-head">
+                          <span>Baseline Drift</span>
+                          <span className="mono-val">{note.jitter}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={note.jitter}
+                          onChange={(e) => onChangeNote({ ...note, jitter: Number(e.target.value) })}
+                        />
+                      </div>
+
+                      <div className="slider-row">
+                        <div className="slider-head">
+                          <span>Letter Tilt Variance</span>
+                          <span className="mono-val">{note.slantVariance}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={note.slantVariance}
+                          onChange={(e) =>
+                            onChangeNote({ ...note, slantVariance: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+
+                      <div className="slider-row">
+                        <div className="slider-head">
+                          <span>Ink Pressure</span>
+                          <span className="mono-val">{note.pressureVariance}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={note.pressureVariance}
+                          onChange={(e) =>
+                            onChangeNote({ ...note, pressureVariance: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+
+                      <div className="slider-row">
+                        <div className="slider-head">
+                          <span>Word Spacing</span>
+                          <span className="mono-val">{note.wordSpacing}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={70}
+                          max={150}
+                          step={5}
+                          value={note.wordSpacing}
+                          onChange={(e) =>
+                            onChangeNote({ ...note, wordSpacing: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 3: MARGINS & PAPER */}
+              {inspectorTab === 'margins' && (
+                <div className="inspector-pane">
+                  <div className="field" style={{ marginBottom: 12 }}>
                     <label htmlFor="note-paper">Paper Format</label>
                     <select
                       id="note-paper"
@@ -802,139 +795,215 @@ export function NotesStudio({
                       ))}
                     </select>
                   </div>
-                </div>
 
-                {calibrations.length > 0 && (
-                  <div className="field" style={{ marginBottom: 12 }}>
-                    <label htmlFor="note-cal">Printer Alignment Profile</label>
-                    <select
-                      id="note-cal"
-                      className="select"
-                      value={activeCalibration?.id || ''}
-                      onChange={(e) => onSelectCalibration(e.target.value)}
-                    >
-                      <option value="">Default Paper Geometry</option>
-                      {calibrations.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} ({c.offsetXMm >= 0 ? '+' : ''}
-                          {c.offsetXMm}mm, {c.offsetYMm >= 0 ? '+' : ''}
-                          {c.offsetYMm}mm)
-                        </option>
-                      ))}
-                    </select>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <span className="section-label" style={{ margin: 0 }}>Margins (mm)</span>
+                    <button type="button" className="btn btn-ghost btn-xs" onClick={handleResetMargins}>
+                      <RotateCcw size={12} /> Reset
+                    </button>
                   </div>
-                )}
 
-                <div className="field" style={{ marginBottom: 12 }}>
-                  <label>Pen Ink Tone</label>
-                  <div className="ink-swatches">
-                    {INK_COLORS.map((swatch) => (
-                      <button
-                        key={swatch.id}
-                        type="button"
-                        className={`ink-swatch ${note.inkColor === swatch.hex ? 'active' : ''}`}
-                        style={{ background: swatch.hex }}
-                        title={swatch.name}
-                        aria-label={swatch.name}
-                        onClick={() => onChangeNote({ ...note, inkColor: swatch.hex })}
+                  {(validation.errors.marginsHorizontal || validation.errors.marginsVertical) && (
+                    <div className="field-error" style={{ marginBottom: 8 }}>
+                      {validation.errors.marginsHorizontal || validation.errors.marginsVertical}
+                    </div>
+                  )}
+
+                  <div className="field-grid" style={{ marginBottom: 12 }}>
+                    <div className="field">
+                      <label htmlFor="margin-top">Top</label>
+                      <input
+                        id="margin-top"
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={0.5}
+                        className={`input ${validation.errors.marginTopMm ? 'input-error' : ''}`}
+                        value={marginTopMm}
+                        onChange={(e) => onChangeNote({ ...note, marginTopMm: Number(e.target.value) })}
                       />
-                    ))}
-                    <span className="helper-note" style={{ marginLeft: 4 }}>
-                      {INK_COLORS.find((c) => c.hex === note.inkColor)?.name || note.inkColor}
-                    </span>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="margin-bottom">Bottom</label>
+                      <input
+                        id="margin-bottom"
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={0.5}
+                        className={`input ${validation.errors.marginBottomMm ? 'input-error' : ''}`}
+                        value={marginBottomMm}
+                        onChange={(e) => onChangeNote({ ...note, marginBottomMm: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="margin-left">Left</label>
+                      <input
+                        id="margin-left"
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={0.5}
+                        className={`input ${validation.errors.marginLeftMm ? 'input-error' : ''}`}
+                        value={marginLeftMm}
+                        onChange={(e) => onChangeNote({ ...note, marginLeftMm: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="margin-right">Right</label>
+                      <input
+                        id="margin-right"
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={0.5}
+                        className={`input ${validation.errors.marginRightMm ? 'input-error' : ''}`}
+                        value={marginRightMm}
+                        onChange={(e) => onChangeNote({ ...note, marginRightMm: Number(e.target.value) })}
+                      />
+                    </div>
                   </div>
-                </div>
 
-                <div className="slider-row">
-                  <div className="slider-head">
-                    <span>Writing Size</span>
-                    <span className="mono-val">{note.fontSizePt} pt</span>
+                  <div className="slider-row" style={{ marginBottom: 14 }}>
+                    <div className="slider-head">
+                      <span>Line Spacing</span>
+                      <span className="mono-val">{lineSpacingMm} mm</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={14}
+                      step={0.1}
+                      value={lineSpacingMm}
+                      onChange={(e) => onChangeNote({ ...note, lineSpacingMm: Number(e.target.value) })}
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={10}
-                    max={24}
-                    step={0.5}
-                    value={note.fontSizePt}
-                    onChange={(e) => onChangeNote({ ...note, fontSizePt: Number(e.target.value) })}
-                  />
-                </div>
 
-                <div className="slider-row">
-                  <div className="slider-head">
-                    <span>Baseline Jitter</span>
-                    <span className="mono-val">{note.jitter}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={note.jitter}
-                    onChange={(e) => onChangeNote({ ...note, jitter: Number(e.target.value) })}
-                  />
-                </div>
+                  {calibrations.length > 0 && (
+                    <div className="field" style={{ marginBottom: 12 }}>
+                      <label htmlFor="note-cal">Printer Profile</label>
+                      <select
+                        id="note-cal"
+                        className="select"
+                        value={activeCalibration?.id || ''}
+                        onChange={(e) => onSelectCalibration(e.target.value)}
+                      >
+                        <option value="">Default Geometry</option>
+                        {calibrations.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.offsetXMm >= 0 ? '+' : ''}
+                            {c.offsetXMm}, {c.offsetYMm >= 0 ? '+' : ''}
+                            {c.offsetYMm}mm)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
-                <div className="slider-row">
-                  <div className="slider-head">
-                    <span>Letter Tilt Variance</span>
-                    <span className="mono-val">{note.slantVariance}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={note.slantVariance}
-                    onChange={(e) => onChangeNote({ ...note, slantVariance: Number(e.target.value) })}
-                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ width: '100%' }}
+                    onClick={onOpenCalibrationTab}
+                  >
+                    <Crosshair size={14} /> Open Printer Calibration
+                  </button>
                 </div>
+              )}
 
-                <div className="slider-row">
-                  <div className="slider-head">
-                    <span>Ink Pressure Variation</span>
-                    <span className="mono-val">{note.pressureVariance}%</span>
+              {/* TAB 4: SAVED NOTEBOOK */}
+              {inspectorTab === 'saved' && (
+                <div className="inspector-pane">
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+                    <button
+                      id="btn-new-note"
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      style={{ flex: 1 }}
+                      onClick={() => {
+                        onNewNote();
+                        setUndoStack([]);
+                        setRedoStack([]);
+                        setActivePageIdx(0);
+                        setInspectorTab('write');
+                      }}
+                    >
+                      <Plus size={14} /> New Note
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        onChangeNote({
+                          ...SAMPLE_LECTURE_NOTE,
+                          id: null,
+                          canvasElements: [],
+                          canvasJson: '[]'
+                        });
+                        setActivePageIdx(0);
+                      }}
+                    >
+                      <Sparkles size={13} /> Sample
+                    </button>
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={note.pressureVariance}
-                    onChange={(e) =>
-                      onChangeNote({ ...note, pressureVariance: Number(e.target.value) })
-                    }
-                  />
-                </div>
 
-                <div className="slider-row">
-                  <div className="slider-head">
-                    <span>Word Spacing</span>
-                    <span className="mono-val">{note.wordSpacing}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={70}
-                    max={150}
-                    step={5}
-                    value={note.wordSpacing}
-                    onChange={(e) => onChangeNote({ ...note, wordSpacing: Number(e.target.value) })}
-                  />
+                  {savedNotes.length === 0 ? (
+                    <p className="helper-note" style={{ margin: 0 }}>
+                      No saved notes yet. Click the Save icon above the paper to sync your notes.
+                    </p>
+                  ) : (
+                    <div className="saved-list" style={{ maxHeight: 'none' }}>
+                      {savedNotes.map((item) => (
+                        <div
+                          key={item.id}
+                          className={`saved-item ${note.id === item.id ? 'active' : ''}`}
+                          onClick={() => {
+                            onSelectNote(item);
+                            setUndoStack([]);
+                            setRedoStack([]);
+                            setActivePageIdx(0);
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div className="saved-item-title">{item.title || 'Untitled Note'}</div>
+                            <div className="saved-item-meta">
+                              {PAPER_PRESETS[item.paperPreset]?.shortName || 'Pad'} •{' '}
+                              {item.subject || 'General'}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            title="Delete note"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteNote(item.id);
+                            }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
+              )}
             </div>
-          </div>
+          </aside>
         )}
 
-        {/* Right Interactive Excalidraw-Style Editable Paper Desk */}
-        <div className="preview-desk">
-          {/* Primary Print & View Toolbar */}
+        {/* Right Interactive Excalidraw-Style Editable Paper Desk (Always Visible!) */}
+        <div className="preview-desk studio-paper-desk">
+          {/* Sleek Apple Icon Action Bar */}
           <div className="preview-toolbar">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <div className="segmented" role="group" aria-label="Print mode">
                 <button
                   type="button"
                   className={printMode === 'ink_only' ? 'active' : ''}
                   onClick={() => setPrintMode('ink_only')}
                 >
-                  Ink Only (Real Pad)
+                  Ink Only
                 </button>
                 <button
                   type="button"
@@ -947,56 +1016,59 @@ export function NotesStudio({
 
               <button
                 type="button"
-                className={`btn btn-sm ${showGuides ? 'btn-primary' : ''}`}
+                className={`apple-icon-btn ${showGuides ? 'active' : ''}`}
                 onClick={() => setShowGuides((s) => !s)}
+                title={showGuides ? 'Hide margin guides' : 'Show margin guides'}
+                aria-label="Toggle guides"
               >
-                <Eye size={14} /> {showGuides ? 'Guides On' : 'Guides'}
+                <Eye size={15} />
               </button>
 
               <button
                 type="button"
-                className={`btn btn-sm ${focusMode ? 'btn-primary' : ''}`}
+                className={`apple-icon-btn ${focusMode ? 'active' : ''}`}
                 onClick={() => setFocusMode((f) => !f)}
+                title={focusMode ? 'Show inspector panel' : 'Distraction-free focus mode'}
+                aria-label="Toggle focus mode"
               >
-                {focusMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />}{' '}
-                {focusMode ? 'Exit Focus' : 'Focus'}
+                {focusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
               </button>
 
               <button
                 type="button"
-                className="btn btn-sm"
+                className="apple-icon-btn"
                 onClick={onOpenCalibrationTab}
+                title="Printer alignment calibration"
+                aria-label="Printer calibration"
               >
-                <Crosshair size={14} /> Calibrate
+                <Crosshair size={15} />
               </button>
-            </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span className="calibration-pill">
-                M: {marginTopMm}/{marginRightMm}/{marginBottomMm}/{marginLeftMm}mm
-              </span>
+              <div className="canvas-dock-divider" />
 
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                 <button
                   type="button"
-                  className="btn btn-xs"
+                  className="apple-icon-btn"
                   disabled={safePageIdx === 0}
                   onClick={() => setActivePageIdx((p) => Math.max(0, p - 1))}
+                  title="Previous page"
                   aria-label="Previous page"
                 >
-                  <ChevronLeft size={14} />
+                  <ChevronLeft size={15} />
                 </button>
-                <span className="mono-val" style={{ padding: '0 4px' }}>
+                <span className="mono-val" style={{ padding: '0 3px' }}>
                   {safePageIdx + 1}/{pages.length}
                 </span>
                 <button
                   type="button"
-                  className="btn btn-xs"
+                  className="apple-icon-btn"
                   disabled={safePageIdx >= pages.length - 1}
                   onClick={() => setActivePageIdx((p) => Math.min(pages.length - 1, p + 1))}
+                  title="Next page"
                   aria-label="Next page"
                 >
-                  <ChevronRight size={14} />
+                  <ChevronRight size={15} />
                 </button>
               </div>
 
@@ -1007,14 +1079,55 @@ export function NotesStudio({
                 step={0.05}
                 value={zoom}
                 aria-label="Zoom preview"
-                style={{ width: 68 }}
+                style={{ width: 64 }}
                 onChange={(e) => setZoom(Number(e.target.value))}
               />
             </div>
+
+            {/* Right Apple Action Cluster */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                id="btn-export-png"
+                type="button"
+                className="apple-icon-btn"
+                onClick={handleExportPng}
+                title="Export current page as PNG"
+                aria-label="Export PNG"
+              >
+                <Download size={15} />
+              </button>
+
+              <button
+                id="btn-save-note"
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  if (!validation.valid) {
+                    onNotify?.(validation.firstError, true);
+                    return;
+                  }
+                  onSaveNote(noteWithMetrics);
+                }}
+                disabled={savingNote || !validation.valid}
+                title="Save note (Ctrl+S)"
+              >
+                <Save size={14} /> {savingNote ? 'Saving…' : 'Save'}
+              </button>
+
+              <button
+                id="btn-print-note"
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={handlePrint}
+                title={printMode === 'ink_only' ? 'Print Ink on Real Paper' : 'Print Full Paper'}
+              >
+                <Printer size={14} /> Print
+              </button>
+            </div>
           </div>
 
-          {/* Floating Excalidraw-Style Canvas Tool Dock */}
-          <div className="canvas-dock" role="toolbar" aria-label="Paper editing tools">
+          {/* Floating Excalidraw-Style Canvas Icon Tool Dock */}
+          <div className="canvas-dock" role="toolbar" aria-label="Paper drawing tools">
             <div className="canvas-dock-group">
               {CANVAS_TOOLS.map((t) => {
                 const Icon = t.icon;
@@ -1025,19 +1138,18 @@ export function NotesStudio({
                     type="button"
                     className={`canvas-tool-btn ${active ? 'active' : ''}`}
                     title={`${t.label} (${t.shortcut})`}
+                    aria-label={t.label}
                     onClick={() => {
                       setActiveTool(t.id);
                       if (t.id !== 'text') setDirectEditPaper(false);
                     }}
                   >
                     <Icon size={14} />
-                    <span>{t.label}</span>
+                    <span className="tool-label-text">{t.label}</span>
                   </button>
                 );
               })}
             </div>
-
-            <div className="canvas-dock-divider" />
 
             <div className="canvas-dock-group">
               {activeTool !== 'text' && activeTool !== 'eraser' && activeTool !== 'callout' && (
@@ -1047,7 +1159,7 @@ export function NotesStudio({
                       key={sw.label}
                       type="button"
                       className={strokeWidthMm === sw.mm ? 'active' : ''}
-                      style={{ padding: '3px 7px', fontSize: '0.72rem' }}
+                      style={{ padding: '2px 7px', fontSize: '0.71rem' }}
                       onClick={() => setStrokeWidthMm(sw.mm)}
                     >
                       {sw.label}
@@ -1058,19 +1170,21 @@ export function NotesStudio({
 
               <button
                 type="button"
-                className="btn btn-ghost btn-xs"
+                className="apple-icon-btn"
                 disabled={undoStack.length === 0}
                 onClick={handleUndo}
-                title="Undo drawing (Ctrl+Z)"
+                title="Undo (Ctrl+Z)"
+                aria-label="Undo"
               >
                 <Undo2 size={14} />
               </button>
               <button
                 type="button"
-                className="btn btn-ghost btn-xs"
+                className="apple-icon-btn"
                 disabled={redoStack.length === 0}
                 onClick={handleRedo}
-                title="Redo drawing (Ctrl+Shift+Z)"
+                title="Redo (Ctrl+Shift+Z)"
+                aria-label="Redo"
               >
                 <Redo2 size={14} />
               </button>
@@ -1083,7 +1197,6 @@ export function NotesStudio({
                       canvasElements.filter((el) => (el.page ?? 0) !== safePageIdx)
                     )
                   }
-                  title="Clear sketches on this page"
                 >
                   Clear ({pageDrawingCount})
                 </button>
@@ -1091,7 +1204,7 @@ export function NotesStudio({
             </div>
           </div>
 
-          <div className="preview-stage">
+          <div className="preview-stage studio-paper-stage">
             <div
               className="paper-sheet-frame"
               style={{
@@ -1105,7 +1218,6 @@ export function NotesStudio({
                 }
               }}
             >
-              {/* Monochrome ruled paper layout preview */}
               {paperPreset.ruled && (
                 <>
                   {Array.from({ length: linesPerPage + 1 }, (_, i) => {
@@ -1149,7 +1261,6 @@ export function NotesStudio({
                 </>
               )}
 
-              {/* Margin & printable boundary guides */}
               {showGuides && (
                 <>
                   <div
@@ -1179,14 +1290,11 @@ export function NotesStudio({
                       zIndex: 7
                     }}
                   >
-                    {printMode === 'ink_only'
-                      ? 'INK-ONLY PRINT: Paper lines hidden on printout'
-                      : 'FULL PRINT: Paper + Ink printed'}
+                    {printMode === 'ink_only' ? 'INK-ONLY PRINT' : 'FULL PAPER PRINT'}
                   </div>
                 </>
               )}
 
-              {/* Handwritten Text Layer */}
               <div
                 className="paper-sheet-ink"
                 style={{
@@ -1198,7 +1306,6 @@ export function NotesStudio({
                   pointerEvents: activeTool === 'text' ? 'auto' : 'none'
                 }}
               >
-                {/* Inline-Editable School Pad Header */}
                 {note.showHeader && safePageIdx === 0 && (
                   <div
                     style={{
@@ -1256,7 +1363,6 @@ export function NotesStudio({
                   </div>
                 )}
 
-                {/* Direct On-Paper Inline Editor OR Rendered Humanized Lines */}
                 {activeTool === 'text' && directEditPaper ? (
                   <textarea
                     autoFocus
@@ -1298,7 +1404,7 @@ export function NotesStudio({
                           height: `${effectiveCalibration.lineSpacingMm * pxPerMm}px`,
                           lineHeight: `${fontSizePx * 1.05}px`,
                           whiteSpace: 'nowrap',
-                          overflow: 'hidden',
+                          overflow: 'visible',
                           cursor: activeTool === 'text' ? 'text' : 'inherit'
                         }}
                       >
@@ -1309,7 +1415,6 @@ export function NotesStudio({
                 )}
               </div>
 
-              {/* Excalidraw-Style Interactive Drawing, Shape & Callout Layer */}
               <PaperCanvasLayer
                 pageIndex={safePageIdx}
                 tool={activeTool}
@@ -1322,14 +1427,6 @@ export function NotesStudio({
                 onChangeElements={updateCanvasElements}
                 activeFontFamily={activeFontFamily}
               />
-            </div>
-
-            <div className="helper-note" style={{ textAlign: 'center' }}>
-              {activeTool === 'text'
-                ? directEditPaper
-                  ? 'Typing directly on paper — click outside to preview humanized ink & pagination.'
-                  : 'Click anywhere on the sheet to type directly, or pick Pen / Box / Arrow / Label above to sketch.'
-                : `Active tool: ${CANVAS_TOOLS.find((t) => t.id === activeTool)?.label} — Draw directly on the sheet. All drawings print onto real paper too.`}
             </div>
           </div>
         </div>
