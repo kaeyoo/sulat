@@ -319,10 +319,12 @@ export function extractGlyphsFromTemplateImage(img, options = {}) {
     autoDetectFrame = true
   } = options;
 
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
   const maxW = 1600;
-  const scaleDown = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
-  const w = Math.round(img.naturalWidth * scaleDown);
-  const h = Math.round(img.naturalHeight * scaleDown);
+  const scaleDown = srcW > maxW ? maxW / srcW : 1;
+  const w = Math.round(srcW * scaleDown);
+  const h = Math.round(srcH * scaleDown);
 
   const fullCanvas = document.createElement('canvas');
   fullCanvas.width = w;
@@ -455,10 +457,12 @@ function detectTemplateFiducialBox(ctx, w, h) {
  */
 export function segmentHandwrittenNoteImage(img, options = {}) {
   const { threshold = 138, maxSegments = 72 } = options;
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
   const maxW = 1100;
-  const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
-  const w = Math.round(img.naturalWidth * scale);
-  const h = Math.round(img.naturalHeight * scale);
+  const scale = srcW > maxW ? maxW / srcW : 1;
+  const w = Math.round(srcW * scale);
+  const h = Math.round(srcH * scale);
 
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -611,10 +615,12 @@ export function segmentHandwrittenNoteImage(img, options = {}) {
  * Extract a custom user-dragged region from any uploaded handwritten note image.
  */
 export function extractCustomCropFromImage(img, normRect, threshold = 148) {
-  const sx = Math.max(0, Math.round(normRect.x * img.naturalWidth));
-  const sy = Math.max(0, Math.round(normRect.y * img.naturalHeight));
-  const sw = Math.max(8, Math.round(normRect.w * img.naturalWidth));
-  const sh = Math.max(8, Math.round(normRect.h * img.naturalHeight));
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
+  const sx = Math.max(0, Math.round(normRect.x * srcW));
+  const sy = Math.max(0, Math.round(normRect.y * srcH));
+  const sw = Math.max(8, Math.round(normRect.w * srcW));
+  const sh = Math.max(8, Math.round(normRect.h * srcH));
 
   const cropCanvas = document.createElement('canvas');
   cropCanvas.width = 84;

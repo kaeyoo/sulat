@@ -14,6 +14,10 @@ export const OrganicText = React.memo(function OrganicText({
   if (!text) return '\u00A0';
   const tokens = String(text).split(/(\s+)/);
   let charCursor = 0;
+  const textDecoration =
+    [note.textUnderline ? 'underline' : '', note.textStrike ? 'line-through' : '']
+      .filter(Boolean)
+      .join(' ') || 'none';
 
   return tokens.map((tok, wIdx) => {
     if (/^\s+$/.test(tok)) {
@@ -22,10 +26,18 @@ export const OrganicText = React.memo(function OrganicText({
     }
     const chars = Array.from(tok);
     return (
-      <span key={wIdx} style={{ display: 'inline-block', whiteSpace: 'nowrap' }}>
+      <span
+        key={wIdx}
+        style={{
+          display: 'inline-block',
+          whiteSpace: 'nowrap',
+          textDecoration
+        }}
+      >
         {chars.map((ch, cIdx) => {
           const prevCh = cIdx > 0 ? chars[cIdx - 1] : '';
-          const t = computeCharTransform(lineIndex, charCursor++, note, ch, prevCh);
+          const nextCh = cIdx < chars.length - 1 ? chars[cIdx + 1] : '';
+          const t = computeCharTransform(lineIndex, charCursor++, note, ch, prevCh, nextCh);
           const dyPx = t.dyMm * pxPerMm;
           return (
             <span
@@ -33,7 +45,7 @@ export const OrganicText = React.memo(function OrganicText({
               style={{
                 display: 'inline-block',
                 marginRight: `${t.kernEm}em`,
-                transform: `translateY(${dyPx.toFixed(2)}px) rotate(${t.rotDeg.toFixed(2)}deg) skewX(${t.skewDeg.toFixed(1)}deg) scale(${t.scale.toFixed(3)})`,
+                transform: `translateY(${dyPx.toFixed(2)}px) rotate(${t.rotDeg.toFixed(2)}deg) skewX(${t.skewDeg.toFixed(1)}deg) scale(${t.scaleX.toFixed(3)}, ${t.scaleY.toFixed(3)})`,
                 transformOrigin: 'bottom center',
                 opacity: t.opacity.toFixed(2)
               }}

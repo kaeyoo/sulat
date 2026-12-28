@@ -25,7 +25,6 @@ import {
   RotateCcw,
   AlertCircle,
   Layers,
-  BookOpen,
   SlidersHorizontal,
   ChevronDown,
   ChevronUp,
@@ -36,7 +35,13 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowLeft,
-  ArrowRight
+  ArrowRight,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  Underline,
+  Strikethrough,
+  List
 } from 'lucide-react';
 import {
   PAPER_PRESETS,
@@ -288,6 +293,36 @@ export function NotesStudio({
     ]
   );
 
+  const styleMeta = useMemo(
+    () => canvasElements.find((el) => el.type === 'style_meta') || {},
+    [canvasElements]
+  );
+  const textAlign = styleMeta.textAlign || 'left';
+  const textUnderline = Boolean(styleMeta.textUnderline);
+  const textStrike = Boolean(styleMeta.textStrike);
+  const charSpacing = Number.isFinite(Number(styleMeta.charSpacing))
+    ? Number(styleMeta.charSpacing)
+    : 0;
+
+  const updateTextStyle = (patch) => {
+    const others = canvasElements.filter((el) => el.type !== 'style_meta');
+    const nextMeta = {
+      id: 'style_meta',
+      type: 'style_meta',
+      textAlign,
+      textUnderline,
+      textStrike,
+      charSpacing,
+      ...patch
+    };
+    const next = [...others, nextMeta];
+    onChangeNote({
+      ...note,
+      canvasElements: next,
+      canvasJson: JSON.stringify(next)
+    });
+  };
+
   const noteWithMetrics = useMemo(
     () => ({
       ...note,
@@ -298,6 +333,10 @@ export function NotesStudio({
       marginLeftMm,
       marginRightMm,
       lineSpacingMm,
+      textAlign,
+      textUnderline,
+      textStrike,
+      charSpacing,
       canvasJson: JSON.stringify(canvasElements)
     }),
     [
@@ -309,6 +348,10 @@ export function NotesStudio({
       marginLeftMm,
       marginRightMm,
       lineSpacingMm,
+      textAlign,
+      textUnderline,
+      textStrike,
+      charSpacing,
       canvasElements
     ]
   );
@@ -344,7 +387,9 @@ export function NotesStudio({
 
   const safePageIdx = Math.min(activePageIdx, Math.max(0, pages.length - 1));
   const currentLines = pages[safePageIdx] || [''];
-  const pageDrawingCount = canvasElements.filter((el) => (el.page ?? 0) === safePageIdx).length;
+  const pageDrawingCount = canvasElements.filter(
+    (el) => el.type !== 'style_meta' && (el.page ?? 0) === safePageIdx
+  ).length;
 
   const pxPerMm = 3.6 * zoom;
   const sheetW = effectiveCalibration.paperWidthMm * pxPerMm;
@@ -353,39 +398,46 @@ export function NotesStudio({
     (note.fontSizePt || 14) * 0.35278 * (activeFont?.sizeMultiplier || 1) * pxPerMm;
   const wordGapEm = ((note.wordSpacing || 100) / 100) * 0.24;
 
-  // Canva-style Add Text actions (no redundant Write tab!)
-  const handleAddTextBlock = (kind) => {
-    setActiveTool('text');
-    const cur = (note.content || '').trimEnd();
-    const sep = cur ? '\n\n' : '';
-    if (kind === 'heading') {
-      onChangeNote({ ...note, content: sanitizePaperText(`${cur}${sep}NEW SECTION HEADING\n`) });
+  // Add a clean draggable/resizable floating Canva Text Box
+  const handleAddTextBox = () => {
+    const id = `el_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    updateCanvasElements([
+      ...canvasElements,
+      {
+        id,
+        page: safePageIdx,
+        type: 'callout',
+        x: Math.max(10, marginLeftMm + 8),
+        y: Math.max(12, marginTopMm + 16),
+        widthMm: 64,
+        fontSizePt: note.fontSizePt || 14,
+        text: 'Type here…',
+        color: note.inkColor || '#111111'
+      }
+    ]);
+    setActiveTool('callout');
+    onNotify?.('Added text box — drag to move, use handles to resize, or double-click to type.');
+  };
+
+  // Toggle bullet prefix on the last non-empty line (or insert a new bullet)
+  const handleToggleBulletList = () => {
+    const raw = note.content || '';
+    if (!raw.trim()) {
+      onChangeNote({ ...note, content: '- ' });
+      setActiveTool('text');
       setDirectEditPaper(true);
-    } else if (kind === 'body') {
-      onChangeNote({ ...note, content: sanitizePaperText(`${cur}${sep}Start typing your note directly on the paper…`) });
-      setDirectEditPaper(true);
-    } else if (kind === 'bullets') {
-      onChangeNote({ ...note, content: sanitizePaperText(`${cur}${sep}- Key point 1\n- Key point 2`) });
-      setDirectEditPaper(true);
-    } else if (kind === 'floating') {
-      const id = `el_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      updateCanvasElements([
-        ...canvasElements,
-        {
-          id,
-          page: safePageIdx,
-          type: 'callout',
-          x: Math.max(10, marginLeftMm + 8),
-          y: Math.max(12, marginTopMm + 16),
-          widthMm: 64,
-          fontSizePt: note.fontSizePt || 14,
-          text: 'Type here…',
-          color: note.inkColor || '#111111'
-        }
-      ]);
-      setActiveTool('callout');
-      onNotify?.('Added Canva text box — drag anywhere, pull handles to resize, or double-click to edit.');
+      return;
     }
+    const lines = raw.split('\n');
+    let targetIdx = lines.length - 1;
+    while (targetIdx > 0 && lines[targetIdx].trim() === '') targetIdx -= 1;
+    const line = lines[targetIdx];
+    if (/^\s*[-•*]\s+/.test(line)) {
+      lines[targetIdx] = line.replace(/^(\s*)[-•*]\s+/, '$1');
+    } else {
+      lines[targetIdx] = `- ${line}`;
+    }
+    onChangeNote({ ...note, content: sanitizePaperText(lines.join('\n')) });
   };
 
   // Custom Paper Upload / Camera Photo handler
@@ -598,49 +650,92 @@ export function NotesStudio({
             </div>
 
             <div className="inspector-scroll-body">
-              {/* TAB 1: CANVA-STYLE ADD TEXT + HANDWRITING STYLE */}
+              {/* TAB 1: CLEAN TEXT TOOLS + HANDWRITING STYLE */}
               {inspectorTab === 'text' && (
                 <div className="inspector-pane">
                   <div className="section-label">
-                    <span>Add Text to Paper</span>
+                    <span>Text Tools</span>
                     <span className="mono-val">
                       {totalLines}L • {pages.length}P
                     </span>
                   </div>
 
-                  <div className="add-text-grid" style={{ marginBottom: 12 }}>
+                  {/* Single Clean Add Text Box + Compact Alignment & Format Bar */}
+                  <div className="studio-text-top-actions">
                     <button
                       type="button"
-                      className="add-text-card"
-                      onClick={() => handleAddTextBlock('heading')}
+                      className="studio-add-textbox-btn"
+                      onClick={handleAddTextBox}
                     >
-                      <span className="add-text-preview-lg">Add Heading</span>
-                      <span className="add-text-meta">Section title</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                        <Plus size={15} /> Add Text Box
+                      </span>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 400, color: 'var(--label-tertiary)' }}>
+                        Draggable &amp; resizable
+                      </span>
                     </button>
-                    <button
-                      type="button"
-                      className="add-text-card"
-                      onClick={() => handleAddTextBlock('body')}
-                    >
-                      <span className="add-text-preview-md">Add Body Text</span>
-                      <span className="add-text-meta">Edit on lines</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="add-text-card"
-                      onClick={() => handleAddTextBlock('bullets')}
-                    >
-                      <span className="add-text-preview-md">• Bullet Notes</span>
-                      <span className="add-text-meta">Key points</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="add-text-card"
-                      onClick={() => handleAddTextBlock('floating')}
-                    >
-                      <span className="add-text-preview-md">+ Text Box</span>
-                      <span className="add-text-meta">Draggable label</span>
-                    </button>
+
+                    <div className="studio-format-row">
+                      <div className="studio-format-group" role="group" aria-label="Text alignment">
+                        <button
+                          type="button"
+                          className={`studio-format-btn ${textAlign === 'left' ? 'active' : ''}`}
+                          title="Align left"
+                          aria-label="Align left"
+                          onClick={() => updateTextStyle({ textAlign: 'left' })}
+                        >
+                          <AlignLeft size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`studio-format-btn ${textAlign === 'center' ? 'active' : ''}`}
+                          title="Align center"
+                          aria-label="Align center"
+                          onClick={() => updateTextStyle({ textAlign: 'center' })}
+                        >
+                          <AlignCenter size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`studio-format-btn ${textAlign === 'right' ? 'active' : ''}`}
+                          title="Align right"
+                          aria-label="Align right"
+                          onClick={() => updateTextStyle({ textAlign: 'right' })}
+                        >
+                          <AlignRight size={14} />
+                        </button>
+                      </div>
+
+                      <div className="studio-format-group" role="group" aria-label="Text formatting">
+                        <button
+                          type="button"
+                          className={`studio-format-btn ${textUnderline ? 'active' : ''}`}
+                          title="Underline"
+                          aria-label="Toggle underline"
+                          onClick={() => updateTextStyle({ textUnderline: !textUnderline })}
+                        >
+                          <Underline size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`studio-format-btn ${textStrike ? 'active' : ''}`}
+                          title="Strikethrough"
+                          aria-label="Toggle strikethrough"
+                          onClick={() => updateTextStyle({ textStrike: !textStrike })}
+                        >
+                          <Strikethrough size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="studio-format-btn"
+                          title="Toggle bullet on active line"
+                          aria-label="Toggle bullet list"
+                          onClick={handleToggleBulletList}
+                        >
+                          <List size={14} />
+                        </button>
+                      </div>
+                    </div>
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
@@ -652,16 +747,6 @@ export function NotesStudio({
                       />
                       School Pad Header (Name / Date)
                     </label>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={() => {
-                        setActiveTool('text');
-                        setDirectEditPaper(true);
-                      }}
-                    >
-                      Edit Sheet
-                    </button>
                   </div>
 
                   <div className="field" style={{ marginBottom: 12 }}>
@@ -740,14 +825,14 @@ export function NotesStudio({
                           padding: '8px 10px',
                           borderRadius: 10,
                           background: 'var(--bg-grouped)',
-                          border: '0.5px solid #111111',
+                          border: '0.5px solid var(--label-primary)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: 8
                         }}
                       >
-                        <span style={{ fontSize: '0.73rem', color: '#111111', lineHeight: 1.35 }}>
+                        <span style={{ fontSize: '0.73rem', color: 'var(--label-primary)', lineHeight: 1.35 }}>
                           {naturalness.warning}
                         </span>
                         <button
@@ -778,6 +863,40 @@ export function NotesStudio({
 
                   <div className="slider-row">
                     <div className="slider-head">
+                      <span>Line Spacing</span>
+                      <span className="mono-val">{lineSpacingMm.toFixed(1)} mm</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={14}
+                      step={0.2}
+                      value={lineSpacingMm}
+                      onChange={(e) =>
+                        onChangeNote({ ...note, lineSpacingMm: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+
+                  <div className="slider-row">
+                    <div className="slider-head">
+                      <span>Character Spacing</span>
+                      <span className="mono-val">
+                        {charSpacing > 0 ? `+${Math.round(charSpacing * 100)}%` : `${Math.round(charSpacing * 100)}%`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-0.05}
+                      max={0.16}
+                      step={0.01}
+                      value={charSpacing}
+                      onChange={(e) => updateTextStyle({ charSpacing: Number(e.target.value) })}
+                    />
+                  </div>
+
+                  <div className="slider-row">
+                    <div className="slider-head">
                       <span>Letter Skew (Slant)</span>
                       <span className="mono-val">
                         {letterSkew > 0 ? `+${letterSkew}°` : `${letterSkew}°`}
@@ -796,7 +915,7 @@ export function NotesStudio({
 
                   <div className="slider-row">
                     <div className="slider-head">
-                      <span>Big / Small Letter Mix</span>
+                      <span>Letter Variation</span>
                       <span className="mono-val">{sizeVariance}%</span>
                     </div>
                     <input
@@ -1639,7 +1758,9 @@ export function NotesStudio({
                   className="btn btn-ghost btn-xs"
                   onClick={() =>
                     updateCanvasElements(
-                      canvasElements.filter((el) => (el.page ?? 0) !== safePageIdx)
+                      canvasElements.filter(
+                        (el) => el.type === 'style_meta' || (el.page ?? 0) !== safePageIdx
+                      )
                     )
                   }
                 >
@@ -1879,7 +2000,9 @@ export function NotesStudio({
                       fontSize: `${fontSizePx}px`,
                       lineHeight: `${effectiveCalibration.lineSpacingMm * pxPerMm}px`,
                       color: note.inkColor || '#111111',
-                      wordSpacing: `${wordGapEm}em`
+                      wordSpacing: `${wordGapEm}em`,
+                      letterSpacing: `${charSpacing}em`,
+                      textAlign
                     }}
                   />
                 ) : (
@@ -1900,6 +2023,7 @@ export function NotesStudio({
                           top: `${topPx}px`,
                           height: `${effectiveCalibration.lineSpacingMm * pxPerMm}px`,
                           lineHeight: `${fontSizePx * 1.05}px`,
+                          textAlign,
                           whiteSpace: 'nowrap',
                           overflow: 'visible',
                           cursor: activeTool === 'text' ? 'text' : 'inherit'

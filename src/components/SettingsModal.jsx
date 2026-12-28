@@ -6,12 +6,23 @@ import {
   Compass,
   Download,
   Smartphone,
-  ChevronRight
+  ChevronRight,
+  Sun,
+  Moon,
+  Monitor
 } from 'lucide-react';
 import { SulatLogo } from './SulatLogo.jsx';
 
+const THEME_OPTIONS = [
+  { id: 'light', label: 'Light', icon: Sun },
+  { id: 'dark', label: 'Dark', icon: Moon },
+  { id: 'system', label: 'System', icon: Monitor }
+];
+
 export function SettingsModal({
   user,
+  themeMode = 'light',
+  onChangeThemeMode,
   isStandaloneApp,
   canInstallPwa,
   onSignIn,
@@ -60,11 +71,11 @@ export function SettingsModal({
                         src={user.photoURL}
                         alt={user.displayName || 'User'}
                         className="user-avatar"
-                        style={{ width: 34, height: 34 }}
+                        style={{ width: 38, height: 38 }}
                         referrerPolicy="no-referrer"
                       />
                     ) : (
-                      <span className="user-avatar" style={{ width: 34, height: 34 }}>
+                      <span className="user-avatar" style={{ width: 38, height: 38 }}>
                         {(user.displayName || user.email || 'U')[0].toUpperCase()}
                       </span>
                     )}
@@ -88,7 +99,7 @@ export function SettingsModal({
                     <LogOut size={15} />
                     <span className="onboarding-option-title">Sign Out</span>
                   </div>
-                  <ChevronRight size={15} color="#8E8E93" />
+                  <ChevronRight size={15} color="var(--label-tertiary)" />
                 </button>
               </>
             ) : (
@@ -109,9 +120,44 @@ export function SettingsModal({
                     </div>
                   </div>
                 </div>
-                <ChevronRight size={15} color="#8E8E93" />
+                <ChevronRight size={15} color="var(--label-tertiary)" />
               </button>
             )}
+          </div>
+
+          {/* iOS Appearance Section */}
+          <div className="ios-settings-group-label">Appearance</div>
+          <div className="ios-appearance-card" style={{ marginBottom: 18 }}>
+            <div className="segmented" style={{ width: '100%' }} role="radiogroup" aria-label="App appearance">
+              {THEME_OPTIONS.map((opt) => {
+                const Icon = opt.icon;
+                const active = themeMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={active ? 'active' : ''}
+                    style={{
+                      flex: 1,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      padding: '7px 10px'
+                    }}
+                    onClick={() => onChangeThemeMode?.(opt.id)}
+                  >
+                    <Icon size={14} />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="ios-appearance-note">
+              Paper sheets stay true-to-life for realistic editing and printing.
+            </div>
           </div>
 
           {/* App & Guide Section */}
@@ -132,7 +178,7 @@ export function SettingsModal({
                   <div className="onboarding-option-sub">Replay the quick setup walkthrough</div>
                 </div>
               </div>
-              <ChevronRight size={15} color="#8E8E93" />
+              <ChevronRight size={15} color="var(--label-tertiary)" />
             </button>
 
             {/* Automatically hidden when already running as an installed standalone app */}
@@ -157,7 +203,7 @@ export function SettingsModal({
                     </div>
                   </div>
                 </div>
-                <ChevronRight size={15} color="#8E8E93" />
+                <ChevronRight size={15} color="var(--label-tertiary)" />
               </button>
             )}
 
@@ -168,13 +214,13 @@ export function SettingsModal({
               download
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <Download size={15} color="#111111" />
+                <Download size={15} color="var(--label-primary)" />
                 <div>
                   <div className="onboarding-option-title">Download App Source (.zip)</div>
                   <div className="onboarding-option-sub">Full project package from GitHub</div>
                 </div>
               </div>
-              <ChevronRight size={15} color="#8E8E93" />
+              <ChevronRight size={15} color="var(--label-tertiary)" />
             </a>
           </div>
 
@@ -182,8 +228,10 @@ export function SettingsModal({
           <div className="ios-settings-brand-foot">
             <SulatLogo size={28} />
             <div>
-              <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#111111' }}>Sulat</div>
-              <div style={{ fontSize: '0.72rem', color: '#8E8E93' }}>
+              <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--label-primary)' }}>
+                Sulat
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--label-tertiary)' }}>
                 Handwriting &amp; Ruled Paper Studio
               </div>
             </div>

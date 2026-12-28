@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Trash2, Copy, Minus, Plus } from 'lucide-react';
+import { Trash2, Copy } from 'lucide-react';
 import { OrganicText } from './OrganicText.jsx';
 import { sanitizePaperText } from '../lib/validation.js';
 
@@ -57,7 +57,9 @@ export function PaperCanvasLayer({
     onChangeElements(next);
   };
 
-  const pageElements = liveElements.filter((el) => (el.page ?? 0) === pageIndex);
+  const pageElements = liveElements.filter(
+    (el) => el.type !== 'style_meta' && (el.page ?? 0) === pageIndex
+  );
   const selectedEl = pageElements.find((el) => el.id === selectedId) || null;
   const isDrawingTool = tool !== 'text';
 
@@ -648,7 +650,7 @@ export function PaperCanvasLayer({
               setEditingId(c.id);
             }}
           >
-            {/* Floating iOS Formatting Pill above selected Canva Text Box */}
+            {/* Minimal Floating iOS Pill above selected Canva Text Box: Copy & Delete only */}
             {isSel && (
               <div
                 className="ios-float-bar"
@@ -658,52 +660,20 @@ export function PaperCanvasLayer({
                 <button
                   type="button"
                   className="ios-float-btn"
-                  title="Smaller text"
-                  onClick={() =>
-                    commit(
-                      liveElementsRef.current.map((el) =>
-                        el.id === c.id
-                          ? { ...el, fontSizePt: Math.max(9, Number(((el.fontSizePt || 14) - 1.5).toFixed(1))) }
-                          : el
-                      )
-                    )
-                  }
-                >
-                  <Minus size={11} />
-                </button>
-                <span className="ios-float-size">{Math.round(fontPt)}pt</span>
-                <button
-                  type="button"
-                  className="ios-float-btn"
-                  title="Larger text"
-                  onClick={() =>
-                    commit(
-                      liveElementsRef.current.map((el) =>
-                        el.id === c.id
-                          ? { ...el, fontSizePt: Math.min(34, Number(((el.fontSizePt || 14) + 1.5).toFixed(1))) }
-                          : el
-                      )
-                    )
-                  }
-                >
-                  <Plus size={11} />
-                </button>
-                <span className="ios-float-sep" />
-                <button
-                  type="button"
-                  className="ios-float-btn"
-                  title="Duplicate"
+                  title="Copy"
+                  aria-label="Copy text box"
                   onClick={() => duplicateById(c.id)}
                 >
-                  <Copy size={11} />
+                  <Copy size={12} />
                 </button>
                 <button
                   type="button"
                   className="ios-float-btn"
                   title="Delete"
+                  aria-label="Delete text box"
                   onClick={() => deleteById(c.id)}
                 >
-                  <Trash2 size={11} />
+                  <Trash2 size={12} />
                 </button>
               </div>
             )}

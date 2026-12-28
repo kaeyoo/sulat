@@ -193,7 +193,6 @@ body,
   height: 24px;
   border-radius: 50%;
   object-fit: cover;
-  filter: grayscale(100%);
   background: var(--label-primary);
   color: var(--accent-contrast);
   display: inline-flex;
@@ -2723,3 +2722,308 @@ input[type='range'] {
     display: none;
   }
 }
+
+/* ===== iOS Settings Appearance Card ===== */
+.ios-appearance-card {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--bg-grouped);
+  border: 0.5px solid var(--separator-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ios-appearance-note {
+  font-size: 0.72rem;
+  color: var(--label-tertiary);
+  line-height: 1.35;
+}
+
+/* ===== Minimal Studio Text Action Bar (Add Text Box + Align & Format) ===== */
+.studio-text-top-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.studio-add-textbox-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 0.5px solid var(--separator-strong);
+  background: var(--bg-grouped);
+  color: var(--label-primary);
+  font-family: var(--font-system);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.studio-add-textbox-btn:hover {
+  background: var(--bg-secondary);
+  border-color: var(--label-primary);
+}
+
+.studio-add-textbox-btn:active {
+  transform: scale(0.985);
+}
+
+.studio-format-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.studio-format-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  border: 0.5px solid var(--separator);
+}
+
+.studio-format-btn {
+  width: 28px;
+  height: 26px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--label-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.studio-format-btn:hover {
+  color: var(--label-primary);
+}
+
+.studio-format-btn.active {
+  background: var(--bg-elevated);
+  color: var(--label-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+}
+
+/* ===== Handwriting Template Scan Options ===== */
+.scan-capture-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.scan-capture-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 13px 10px;
+  border-radius: 12px;
+  border: 1px dashed var(--separator-strong);
+  background: var(--bg-grouped);
+  color: var(--label-primary);
+  font-family: var(--font-system);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.scan-capture-btn:hover {
+  background: var(--bg-secondary);
+  border-color: var(--label-primary);
+}
+
+.scan-capture-sub {
+  font-size: 0.69rem;
+  font-weight: 400;
+  color: var(--label-tertiary);
+}
+
+.scan-preset-pills {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+/* ===== Native Apple HIG iOS Dark Mode ===== */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-grouped: #000000;
+  --bg-elevated: #1c1c1e;
+  --bg-secondary: #2c2c2e;
+  --bg-tertiary: #3a3a3c;
+  --bg-glass: rgba(28, 28, 30, 0.84);
+
+  --label-primary: #f5f5f7;
+  --label-secondary: #aeaeb2;
+  --label-tertiary: #8e8e93;
+  --label-quaternary: #636366;
+
+  --separator: rgba(255, 255, 255, 0.1);
+  --separator-strong: rgba(255, 255, 255, 0.16);
+
+  --accent: #f5f5f7;
+  --accent-hover: #ffffff;
+  --accent-soft: rgba(255, 255, 255, 0.1);
+  --accent-contrast: #111111;
+
+  --ink: #f5f5f7;
+  --stamp: #f5f5f7;
+  --handwriting: #f5f5f7;
+  --success: #f5f5f7;
+  --linen-stone: rgba(255, 255, 255, 0.16);
+  --linen-soft: rgba(255, 255, 255, 0.1);
+
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.45);
+  --shadow-sheet: 0 8px 34px rgba(0, 0, 0, 0.65);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.72);
+}
+
+:root[data-theme='dark'] .ios-module-title,
+:root[data-theme='dark'] .ios-settings-title,
+:root[data-theme='dark'] .apple-home-greeting,
+:root[data-theme='dark'] .apple-note-title,
+:root[data-theme='dark'] .apple-empty-title,
+:root[data-theme='dark'] .apple-empty-icon,
+:root[data-theme='dark'] .ios-back-btn,
+:root[data-theme='dark'] .ios-editor-title-input,
+:root[data-theme='dark'] .onboarding-option-title,
+:root[data-theme='dark'] .onboarding-title,
+:root[data-theme='dark'] .workspace-title,
+:root[data-theme='dark'] .saved-item-title,
+:root[data-theme='dark'] .add-text-preview-lg,
+:root[data-theme='dark'] .add-text-preview-md {
+  color: var(--label-primary);
+}
+
+:root[data-theme='dark'] .ios-editor-title-input:focus,
+:root[data-theme='dark'] .input,
+:root[data-theme='dark'] .select,
+:root[data-theme='dark'] .textarea,
+:root[data-theme='dark'] .apple-search-bar,
+:root[data-theme='dark'] .apple-note-card,
+:root[data-theme='dark'] .apple-empty-card,
+:root[data-theme='dark'] .apple-menu-popover,
+:root[data-theme='dark'] .folio-card,
+:root[data-theme='dark'] .studio-inspector,
+:root[data-theme='dark'] .preview-toolbar,
+:root[data-theme='dark'] .canvas-dock,
+:root[data-theme='dark'] .onboarding-sheet {
+  background: var(--bg-elevated);
+  border-color: var(--separator-strong);
+  color: var(--label-primary);
+}
+
+:root[data-theme='dark'] .apple-search-bar input {
+  color: var(--label-primary);
+}
+
+:root[data-theme='dark'] .apple-filter-pill {
+  background: var(--bg-elevated);
+  border-color: var(--separator-strong);
+  color: var(--label-secondary);
+}
+
+:root[data-theme='dark'] .apple-filter-pill.active,
+:root[data-theme='dark'] .ios-fab,
+:root[data-theme='dark'] .btn-primary,
+:root[data-theme='dark'] .btn-ink,
+:root[data-theme='dark'] .apple-icon-btn.active,
+:root[data-theme='dark'] .canvas-tool-btn.active,
+:root[data-theme='dark'] .preset-pill.active,
+:root[data-theme='dark'] .inspector-tab-btn.active {
+  background: #f5f5f7;
+  color: #111111;
+  border-color: #f5f5f7;
+}
+
+:root[data-theme='dark'] .btn-primary:hover,
+:root[data-theme='dark'] .ios-fab:hover {
+  background: #ffffff;
+  color: #111111;
+}
+
+:root[data-theme='dark'] .apple-icon-btn,
+:root[data-theme='dark'] .btn,
+:root[data-theme='dark'] .preset-pill,
+:root[data-theme='dark'] .disclosure-btn,
+:root[data-theme='dark'] .inspector-tab-btn {
+  background: var(--bg-secondary);
+  border-color: var(--separator-strong);
+  color: var(--label-primary);
+}
+
+:root[data-theme='dark'] .apple-icon-btn:hover,
+:root[data-theme='dark'] .btn:hover,
+:root[data-theme='dark'] .onboarding-option:hover,
+:root[data-theme='dark'] .apple-menu-item:hover {
+  background: var(--bg-tertiary);
+}
+
+:root[data-theme='dark'] .btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--label-secondary);
+}
+
+:root[data-theme='dark'] .btn-ghost:hover {
+  background: var(--bg-secondary);
+  color: var(--label-primary);
+}
+
+:root[data-theme='dark'] .onboarding-option,
+:root[data-theme='dark'] .saved-item,
+:root[data-theme='dark'] .paper-chip,
+:root[data-theme='dark'] .upload-dropzone,
+:root[data-theme='dark'] .glyph-tile {
+  background: var(--bg-secondary);
+  border-color: var(--separator-strong);
+  color: var(--label-primary);
+}
+
+:root[data-theme='dark'] .saved-item.active,
+:root[data-theme='dark'] .paper-chip.active,
+:root[data-theme='dark'] .glyph-tile.selected {
+  border-color: #f5f5f7;
+  background: var(--bg-tertiary);
+}
+
+:root[data-theme='dark'] .preview-stage,
+:root[data-theme='dark'] .studio-paper-stage {
+  background: #141416;
+  border-color: var(--separator-strong);
+}
+
+:root[data-theme='dark'] .mobile-tabbar {
+  background: var(--bg-glass);
+  border-top-color: var(--separator-strong);
+}
+
+:root[data-theme='dark'] .toast-bar {
+  background: #f5f5f7;
+  color: #111111;
+}
+
+:root[data-theme='dark'] .segmented button.active,
+:root[data-theme='dark'] .nav-tab.active {
+  background: var(--bg-tertiary);
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] input[type='range'] {
+  accent-color: #f5f5f7;
+}
+

@@ -37,6 +37,7 @@ import { NotesStudio } from './components/NotesStudio.jsx';
 import { FontStudio } from './components/FontStudio.jsx';
 
 const ONBOARDING_FLAG_KEY = 'sulat_onboarding_v3_done';
+const THEME_STORAGE_KEY = 'sulat_theme_mode';
 
 function detectStandaloneApp() {
   if (typeof window === 'undefined') return false;
@@ -53,6 +54,36 @@ export function App() {
   const [studioInspectorTab, setStudioInspectorTab] = useState('text');
   const [fontStudioMode, setFontStudioMode] = useState('template');
   const [showSettings, setShowSettings] = useState(false);
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    } catch {
+      // ignore
+    }
+    return 'light';
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, themeMode);
+    } catch {
+      // ignore
+    }
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const resolved = themeMode === 'system' ? (mq?.matches ? 'dark' : 'light') : themeMode;
+      document.documentElement.dataset.theme = resolved;
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', resolved === 'dark' ? '#000000' : '#f5f5f7');
+    };
+    apply();
+    if (themeMode === 'system' && mq?.addEventListener) {
+      mq.addEventListener('change', apply);
+      return () => mq.removeEventListener('change', apply);
+    }
+    return undefined;
+  }, [themeMode]);
 
   const [showOnboarding, setShowOnboarding] = useState(() => {
     try {
@@ -634,6 +665,8 @@ export function App() {
       {showSettings && (
         <SettingsModal
           user={user}
+          themeMode={themeMode}
+          onChangeThemeMode={setThemeMode}
           isStandaloneApp={isStandaloneApp}
           canInstallPwa={Boolean(installPromptEvent)}
           onSignIn={handleManualSignIn}

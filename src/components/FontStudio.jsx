@@ -11,7 +11,9 @@ import {
   CheckCircle2,
   FileImage,
   RotateCcw,
-  AlertCircle
+  AlertCircle,
+  Camera,
+  ScanLine
 } from 'lucide-react';
 import {
   TEMPLATE_CHARS,
@@ -52,6 +54,47 @@ export function FontStudio({
   const [strokeWeight, setStrokeWeight] = useState(1.0);
   const [baselineOffset, setBaselineOffset] = useState(0);
   const [threshold, setThreshold] = useState(154);
+  const [scanPreset, setScanPreset] = useState('standard'); // 'standard' | 'photo' | 'light_ink'
+  const [autoEnhanceScan, setAutoEnhanceScan] = useState(true);
+
+  const SCAN_PRESETS = [
+    { id: 'standard', label: 'Flatbed Scan', threshold: 154 },
+    { id: 'photo', label: 'Phone Photo', threshold: 132 },
+    { id: 'light_ink', label: 'Light Ink', threshold: 184 }
+  ];
+
+  /**
+   * Pre-normalize contrast & lift uneven phone-camera shadows before glyph extraction.
+   */
+  const prepareScannedSource = (img, enhance) => {
+    if (!enhance) return img;
+    const maxW = 1800;
+    const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+
+    // Estimate 95th-percentile paper white luminance to compensate dim camera lighting
+    let maxLum = 180;
+    for (let i = 0; i < d.length; i += 16) {
+      const lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+      if (lum > maxLum) maxLum = lum;
+    }
+    const gain = Math.min(1.45, 248 / Math.max(120, maxLum));
+    for (let i = 0; i < d.length; i += 4) {
+      d[i] = Math.min(255, Math.max(0, Math.round((d[i] - 10) * gain)));
+      d[i + 1] = Math.min(255, Math.max(0, Math.round((d[i + 1] - 10) * gain)));
+      d[i + 2] = Math.min(255, Math.max(0, Math.round((d[i + 2] - 10) * gain)));
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return c;
+  };
 
   // Uploaded image state for Template or Past Notes
   const [uploadedUrl, setUploadedUrl] = useState(null);
@@ -190,14 +233,15 @@ export function FontStudio({
     img.onload = () => {
       setUploadedImg(img);
       try {
+        const prepared = prepareScannedSource(img, autoEnhanceScan);
         if (mode === 'template') {
-          const result = extractGlyphsFromTemplateImage(img, { threshold });
+          const result = extractGlyphsFromTemplateImage(prepared, { threshold });
           setGlyphs((prev) => ({ ...prev, ...result.glyphs }));
           onNotify(
             `Extracted ${result.capturedCount} handwritten glyphs from template! Review or refine any letter below.`
           );
         } else if (mode === 'notes') {
-          const segs = segmentHandwrittenNoteImage(img, { threshold });
+          const segs = segmentHandwrittenNoteImage(prepared, { threshold });
           setSegments(segs);
           onNotify(
             `Detected ${segs.length} ink letter segments from your handwritten note. Tap any segment or drag a box to assign it to a letter.`
@@ -216,21 +260,32 @@ export function FontStudio({
     img.src = dataUrl;
   };
 
-  const handleReprocessImage = () => {
+  const handleReprocessImage = (thresholdOverride = null, enhanceOverride = null) => {
     if (!uploadedImg) return;
+    const nextThresh = thresholdOverride ?? threshold;
+    const nextEnhance = enhanceOverride ?? autoEnhanceScan;
     setProcessing(true);
     try {
+      const prepared = prepareScannedSource(uploadedImg, nextEnhance);
       if (captureMode === 'template') {
-        const result = extractGlyphsFromTemplateImage(uploadedImg, { threshold });
+        const result = extractGlyphsFromTemplateImage(prepared, { threshold: nextThresh });
         setGlyphs(result.glyphs);
-        onNotify(`Re-extracted ${result.capturedCount} glyphs at threshold ${threshold}.`);
+        onNotify(`Re-scanned ${result.capturedCount} glyphs at threshold ${nextThresh}.`);
       } else if (captureMode === 'notes') {
-        const segs = segmentHandwrittenNoteImage(uploadedImg, { threshold });
+        const segs = segmentHandwrittenNoteImage(prepared, { threshold: nextThresh });
         setSegments(segs);
-        onNotify(`Re-segmented ${segs.length} letter candidates at threshold ${threshold}.`);
+        onNotify(`Re-scanned ${segs.length} letter candidates at threshold ${nextThresh}.`);
       }
     } finally {
       setProcessing(false);
+    }
+  };
+
+  const handleApplyScanPreset = (preset) => {
+    setScanPreset(preset.id);
+    setThreshold(preset.threshold);
+    if (uploadedImg) {
+      handleReprocessImage(preset.threshold, autoEnhanceScan);
     }
   };
 
@@ -578,22 +633,79 @@ export function FontStudio({
               {captureMode === 'template' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <p className="helper-note" style={{ margin: 0 }}>
-                    Print the Sulat Glyph Template, write each letter in dark ink, then upload a scan or crisp overhead photo. Corner fiducial markers align every cell automatically.
+                    Print the template, write each letter in dark ink, then scan with your camera or upload a photo. Corner fiducial squares align every cell automatically.
                   </p>
-                  <label className="upload-dropzone" htmlFor="template-file-input">
-                    <Upload size={22} color="var(--ink)" />
-                    <div style={{ fontWeight: 600, fontSize: '0.88rem', marginTop: 6, color: 'var(--ink)' }}>
-                      {processing ? 'Tracing handwritten ink…' : 'Upload Filled Template Scan / Photo'}
+                  <div className="scan-capture-row">
+                    <label className="scan-capture-btn" htmlFor="template-camera-input">
+                      <Camera size={20} color="var(--label-primary)" />
+                      <span>{processing ? 'Scanning…' : 'Scan with Camera'}</span>
+                      <span className="scan-capture-sub">Live overhead photo</span>
+                      <input
+                        id="template-camera-input"
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          handleLoadImageFile(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                    <label className="scan-capture-btn" htmlFor="template-file-input">
+                      <Upload size={20} color="var(--label-primary)" />
+                      <span>{processing ? 'Tracing…' : 'Upload Scan'}</span>
+                      <span className="scan-capture-sub">PNG, JPG, WEBP</span>
+                      <input
+                        id="template-file-input"
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          handleLoadImageFile(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  {/* Scan Quality Preset + Auto Shadow Cleanup */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className="scan-preset-pills">
+                      {SCAN_PRESETS.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`preset-pill ${scanPreset === p.id ? 'active' : ''}`}
+                          onClick={() => handleApplyScanPreset(p)}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
                     </div>
-                    <div className="helper-note">PNG, JPG, or WEBP • Auto-strips blue guide boxes</div>
-                    <input
-                      id="template-file-input"
-                      type="file"
-                      accept="image/*"
-                      style={{ display: 'none' }}
-                      onChange={(e) => handleLoadImageFile(e.target.files?.[0])}
-                    />
-                  </label>
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        fontSize: '0.75rem',
+                        color: 'var(--label-secondary)',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={autoEnhanceScan}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setAutoEnhanceScan(next);
+                          if (uploadedImg) handleReprocessImage(threshold, next);
+                        }}
+                      />
+                      Auto-enhance lighting &amp; lift paper shadows
+                    </label>
+                  </div>
+
                   <button
                     id="btn-demo-template"
                     type="button"
@@ -608,22 +720,53 @@ export function FontStudio({
               {captureMode === 'notes' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <p className="helper-note" style={{ margin: 0 }}>
-                    Upload a photo of your existing yellow pad or notebook notes. Sulat strips ruled lines, segments ink strokes, and lets you drag-crop any letter directly into your font.
+                    Scan or upload a photo of your yellow pad or notebook notes. Sulat strips ruled lines, segments ink strokes, and lets you crop any letter into your font.
                   </p>
-                  <label className="upload-dropzone" htmlFor="past-notes-file-input">
-                    <FileImage size={22} color="var(--ink)" />
-                    <div style={{ fontWeight: 600, fontSize: '0.88rem', marginTop: 6, color: 'var(--ink)' }}>
-                      {processing ? 'Segmenting handwritten strokes…' : 'Upload Photo of Past Handwritten Notes'}
-                    </div>
-                    <div className="helper-note">Removes yellow pad tint &amp; blue ruling lines</div>
-                    <input
-                      id="past-notes-file-input"
-                      type="file"
-                      accept="image/*"
-                      style={{ display: 'none' }}
-                      onChange={(e) => handleLoadImageFile(e.target.files?.[0])}
-                    />
-                  </label>
+                  <div className="scan-capture-row">
+                    <label className="scan-capture-btn" htmlFor="past-notes-camera-input">
+                      <Camera size={20} color="var(--label-primary)" />
+                      <span>{processing ? 'Scanning…' : 'Scan Notes'}</span>
+                      <span className="scan-capture-sub">Camera capture</span>
+                      <input
+                        id="past-notes-camera-input"
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          handleLoadImageFile(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                    <label className="scan-capture-btn" htmlFor="past-notes-file-input">
+                      <FileImage size={20} color="var(--label-primary)" />
+                      <span>{processing ? 'Segmenting…' : 'Upload Photo'}</span>
+                      <span className="scan-capture-sub">Strips pad lines</span>
+                      <input
+                        id="past-notes-file-input"
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          handleLoadImageFile(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <div className="scan-preset-pills">
+                    {SCAN_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`preset-pill ${scanPreset === p.id ? 'active' : ''}`}
+                        onClick={() => handleApplyScanPreset(p)}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -706,9 +849,9 @@ export function FontStudio({
                     type="button"
                     className="btn btn-sm"
                     style={{ width: '100%' }}
-                    onClick={handleReprocessImage}
+                    onClick={() => handleReprocessImage()}
                   >
-                    Re-Scan Ink with Threshold {threshold}
+                    <ScanLine size={14} /> Re-Scan Ink with Threshold {threshold}
                   </button>
                 </div>
               )}
