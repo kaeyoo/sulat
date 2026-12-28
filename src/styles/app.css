@@ -70,21 +70,31 @@ body,
   flex-direction: column;
 }
 
-/* Apple HIG Frosted Translucent Navigation Bar */
+/* Pure Apple HIG Borderless Header (Module Title + Settings, Zero Divider) */
 .topbar {
   position: sticky;
   top: 0;
   z-index: 30;
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 0 24px;
-  height: 60px;
-  background: var(--bg-glass);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  border-bottom: 0.5px solid var(--separator-strong);
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 1440px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 14px 24px 6px;
+  height: auto;
+  background: var(--bg-grouped);
+  border-bottom: none;
+}
+
+.ios-header-gear {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  border: 0.5px solid var(--separator);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
 }
 
 .brand-lockup {
@@ -620,36 +630,39 @@ input[type='range'] {
   box-shadow: 0 0 0 2px var(--label-primary);
 }
 
-/* Reading & Paper Preview Desk */
+/* Reading & Paper Preview Desk (Apple HIG Full-Size Non-Scrolling View) */
 .preview-desk {
-  background: var(--bg-secondary);
-  border: 0.5px solid var(--separator-strong);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  overflow: visible;
   display: flex;
   flex-direction: column;
+  gap: 10px;
 }
 
 .preview-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  padding: 10px 14px;
+  padding: 8px 12px;
   background: var(--bg-elevated);
-  border-bottom: 0.5px solid var(--separator);
+  border: 0.5px solid var(--separator);
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
 }
 
 .preview-stage {
-  padding: 28px 20px 40px;
+  padding: 6px 0 28px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 20px;
-  overflow: auto;
-  min-height: 680px;
-  max-height: calc(100vh - 190px);
+  gap: 18px;
+  overflow: visible;
+  min-height: 0;
+  max-height: none;
 }
 
 .paper-sheet-frame {
@@ -1751,14 +1764,16 @@ input[type='range'] {
 }
 
 .paper-direct-textarea {
-  border: 1px dashed rgba(17, 17, 17, 0.35);
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.78);
+  border: none;
+  border-radius: 0;
+  background: transparent;
   padding: 0;
+  margin: 0;
   resize: none;
   outline: none;
-  overflow: auto;
+  overflow: hidden;
   z-index: 6;
+  caret-color: #111111;
 }
 
 .paper-inline-meta {
@@ -2008,16 +2023,17 @@ input[type='range'] {
 }
 
 .studio-paper-desk {
-  position: sticky;
-  top: 74px;
-  height: calc(100vh - 92px);
+  position: static;
+  height: auto;
 }
 
 .studio-paper-stage {
-  flex: 1;
+  flex: none;
   min-height: 0;
   max-height: none;
-  padding: 20px 18px 28px;
+  padding: 6px 0 28px;
+  overflow: visible;
+  background: transparent;
 }
 
 @media (max-width: 980px) {
@@ -2033,7 +2049,8 @@ input[type='range'] {
   }
 
   .studio-paper-stage {
-    min-height: 520px;
+    min-height: 0;
+    padding: 4px 0 24px;
   }
 
   .tool-label-text {
@@ -2159,26 +2176,28 @@ input[type='range'] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 22px 12px;
+  padding: 16px 20px 12px;
   border-bottom: 0.5px solid var(--separator);
 }
 
 .ios-settings-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.2rem;
+  font-size: 1.16rem;
   font-weight: 700;
   letter-spacing: -0.025em;
-  color: #111111;
+  color: var(--label-primary);
 }
 
 .ios-settings-body {
-  padding: 18px 22px 22px;
+  padding: 16px 20px 22px;
   background: var(--bg-grouped);
+  max-height: min(76vh, 620px);
+  overflow-y: auto;
 }
 
 .ios-settings-group-label {
-  font-size: 0.7rem;
+  font-size: 0.69rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -2192,8 +2211,44 @@ input[type='range'] {
   gap: 10px;
   padding: 10px 12px;
   border-radius: 12px;
-  background: #ffffff;
-  border: 0.5px solid var(--separator);
+  background: var(--bg-elevated);
+  border: 0.5px solid var(--separator-strong);
+}
+
+:root[data-theme='dark'] .ios-settings-brand-foot {
+  background: var(--bg-secondary);
+}
+
+.ios-settings-badge {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-secondary);
+  color: var(--label-secondary);
+}
+
+:root[data-theme='dark'] .ios-settings-badge {
+  background: var(--bg-tertiary);
+  color: var(--label-primary);
+}
+
+.ios-trash-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px;
+  background: var(--bg-elevated);
+  border-bottom: 0.5px solid var(--separator);
+}
+
+:root[data-theme='dark'] .ios-trash-item {
+  background: var(--bg-secondary);
+}
+
+.ios-trash-item:last-child {
+  border-bottom: none;
 }
 
 /* ===== Apple Notepad Home Screen (NotePro / iOS Style) ===== */
@@ -3080,5 +3135,163 @@ input[type='range'] {
   color: var(--label-tertiary);
   line-height: 1.2;
 }
+
+/* ===== Apple HIG Floating iOS Glass Bottom Capsule Tab Bar (Zero Divider) ===== */
+.ios-floating-tabbar {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(16px, calc(10px + env(safe-area-inset-bottom)));
+  z-index: 48;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: saturate(200%) blur(26px);
+  -webkit-backdrop-filter: saturate(200%) blur(26px);
+  border: 0.5px solid rgba(0, 0, 0, 0.09);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.13),
+    0 2px 6px rgba(0, 0, 0, 0.06),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
+}
+
+.ios-float-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--label-secondary);
+  font-family: var(--font-system);
+  font-size: 0.86rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s ease, transform 0.12s ease;
+}
+
+.ios-float-tab:hover {
+  color: var(--label-primary);
+}
+
+.ios-float-tab:active {
+  transform: scale(0.96);
+}
+
+.ios-float-tab.active {
+  background: #111111;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
+}
+
+.ios-float-badge {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(17, 17, 17, 0.09);
+  color: inherit;
+}
+
+.ios-float-tab.active .ios-float-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+:root[data-theme='dark'] .ios-floating-tabbar {
+  background: rgba(36, 36, 40, 0.84);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.35),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+}
+
+:root[data-theme='dark'] .ios-float-tab.active {
+  background: #f5f5f7;
+  color: #111111;
+}
+
+:root[data-theme='dark'] .ios-float-tab.active .ios-float-badge {
+  background: rgba(17, 17, 17, 0.12);
+  color: #111111;
+}
+
+:root[data-theme='dark'] .ios-header-gear {
+  background: var(--bg-elevated);
+  border-color: var(--separator-strong);
+}
+
+:root[data-theme='dark'] .preview-stage,
+:root[data-theme='dark'] .studio-paper-stage {
+  background: transparent;
+  border: none;
+}
+
+/* Give page content clean breathing room above the floating iOS pill */
+.workspace {
+  padding-top: 8px;
+  padding-bottom: 104px;
+}
+
+/* Clean rounded Apple HIG Studio Canvas Dock (no harsh full-width divider) */
+.canvas-dock {
+  border-radius: 16px;
+  border: 0.5px solid var(--separator);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-card);
+  padding: 6px 10px;
+}
+
+@media (max-width: 760px) {
+  .topbar {
+    padding: 12px 16px 4px;
+    height: auto;
+    border-bottom: none;
+  }
+
+  .workspace {
+    padding: 6px 12px 104px;
+  }
+
+  .canvas-dock {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 8px;
+  }
+
+  .canvas-dock::-webkit-scrollbar {
+    display: none;
+  }
+
+  .canvas-dock-group {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+
+  .preview-toolbar {
+    padding: 8px 10px;
+    border-radius: 14px;
+  }
+
+  .ios-fab {
+    bottom: max(18px, calc(12px + env(safe-area-inset-bottom)));
+    right: 16px;
+    width: 50px;
+    height: 50px;
+  }
+}
+
 
 

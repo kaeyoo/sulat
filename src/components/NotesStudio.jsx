@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Printer,
   Save,
@@ -139,8 +139,26 @@ export function NotesStudio({
   const [printMode, setPrintMode] = useState('ink_only'); // 'ink_only' | 'full_paper'
   const [showGuides, setShowGuides] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
-  const [zoom, setZoom] = useState(0.74);
+  const [zoom, setZoom] = useState(1);
   const [activePageIdx, setActivePageIdx] = useState(0);
+  const stageRef = useRef(null);
+  const [stageWidth, setStageWidth] = useState(0);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      if (el.clientWidth > 0) setStageWidth(el.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
 
   // Realistic paper smudge & custom uploaded/photographed paper
   const [paperSmudge, setPaperSmudge] = useState(68);
@@ -404,7 +422,10 @@ export function NotesStudio({
     (el) => el.type !== 'style_meta' && (el.page ?? 0) === safePageIdx
   ).length;
 
-  const pxPerMm = 3.6 * zoom;
+  const availableStageW =
+    stageWidth > 80 ? Math.max(240, stageWidth - (stageWidth < 520 ? 4 : 24)) : 620;
+  const fitPxPerMm = Math.min(3.45, Math.max(1.2, availableStageW / effectiveCalibration.paperWidthMm));
+  const pxPerMm = fitPxPerMm * zoom;
   const sheetW = effectiveCalibration.paperWidthMm * pxPerMm;
   const sheetH = effectiveCalibration.paperHeightMm * pxPerMm;
   const fontSizePx =
@@ -1738,14 +1759,24 @@ export function NotesStudio({
 
               <input
                 type="range"
-                min={0.55}
-                max={1.15}
+                min={0.75}
+                max={1.45}
                 step={0.05}
                 value={zoom}
                 aria-label="Zoom preview"
-                style={{ width: 62 }}
+                style={{ width: 58 }}
                 onChange={(e) => setZoom(Number(e.target.value))}
               />
+              {zoom !== 1 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() => setZoom(1)}
+                  title="Fit full paper width"
+                >
+                  Fit
+                </button>
+              )}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1869,7 +1900,7 @@ export function NotesStudio({
           </div>
 
           {/* Realistic Tactile Yellow Pad / Custom Uploaded Paper Canvas */}
-          <div className="preview-stage studio-paper-stage">
+          <div ref={stageRef} className="preview-stage studio-paper-stage">
             <div
               className="paper-sheet-frame"
               style={{

@@ -38,6 +38,9 @@ import { FontStudio } from './components/FontStudio.jsx';
 
 const ONBOARDING_FLAG_KEY = 'sulat_onboarding_v3_done';
 const THEME_STORAGE_KEY = 'sulat_theme_mode';
+const TRASH_STORAGE_KEY = 'sulat_deleted_notes_v1';
+const DEFAULT_PAPER_KEY = 'sulat_default_paper_v1';
+const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 function detectStandaloneApp() {
   if (typeof window === 'undefined') return false;
@@ -63,6 +66,51 @@ export function App() {
     }
     return 'light';
   });
+
+  const [defaultPaper, setDefaultPaper] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(DEFAULT_PAPER_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.paperPreset) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return { paperPreset: 'yellow_legal', yellowPadBrand: 'victory' };
+  });
+
+  const [deletedNotes, setDeletedNotes] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(TRASH_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const cutoff = Date.now() - TRASH_RETENTION_MS;
+          return parsed.filter((n) => (n.deletedAt || 0) >= cutoff);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DEFAULT_PAPER_KEY, JSON.stringify(defaultPaper));
+    } catch {
+      // ignore
+    }
+  }, [defaultPaper]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(TRASH_STORAGE_KEY, JSON.stringify(deletedNotes));
+    } catch {
+      // ignore
+    }
+  }, [deletedNotes]);
 
   useEffect(() => {
     try {
@@ -324,8 +372,21 @@ export function App() {
       day: 'numeric',
       year: 'numeric'
     });
-    const presetId = currentCalibration?.paperPreset || 'yellow_legal';
+    const presetId = defaultPaper?.paperPreset || currentCalibration?.paperPreset || 'yellow_legal';
+    const brandId = defaultPaper?.yellowPadBrand || 'victory';
     const cal = createDefaultCalibration(presetId);
+    const initCanvas = [
+      {
+        id: 'style_meta',
+        type: 'style_meta',
+        textAlign: 'left',
+        textUnderline: false,
+        textStrike: false,
+        charSpacing: 0,
+        yellowPadBrand: brandId,
+        padNo: ''
+      }
+    ];
     setCurrentNote({
       ...SAMPLE_LECTURE_NOTE,
       id: null,
@@ -341,8 +402,8 @@ export function App() {
       marginLeftMm: cal.marginLeftMm,
       marginRightMm: cal.marginRightMm,
       lineSpacingMm: cal.lineSpacingMm,
-      canvasElements: [],
-      canvasJson: '[]'
+      canvasElements: initCanvas,
+      canvasJson: JSON.stringify(initCanvas)
     });
     setStudioInspectorTab('text');
     setActiveTab('notes');
@@ -389,15 +450,79 @@ export function App() {
   };
 
   const handleDeleteNote = async (noteId) => {
+    const target = savedNotes.find((n) => n.id === noteId);
     try {
       await deleteNoteDoc(noteId);
+      if (target) {
+        const snapshot = {
+          ...target,
+          trashId: `trash_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          deletedAt: Date.now()
+        };
+        setDeletedNotes((prev) => [snapshot, ...prev.slice(0, 49)]);
+      }
       if (currentNote.id === noteId) {
         setIsEditingNote(false);
       }
-      showToast('Note deleted.');
+      showToast('Moved to Recently Deleted.');
     } catch (err) {
       showToast(err?.message || 'Failed to delete note.', true);
     }
+  };
+
+  const handleRestoreDeletedNote = async (deletedItem) => {
+    const { trashId, deletedAt, id, createdAt, updatedAt, ...rest } = deletedItem;
+    setDeletedNotes((prev) => prev.filter((n) => n.trashId !== trashId));
+    if (auth.currentUser) {
+      try {
+        const restored = await saveNoteDoc(auth.currentUser.uid, {
+          ...rest,
+          id: null
+        });
+        setCurrentNote(restored);
+        setShowSettings(false);
+        setActiveTab('notes');
+        setIsEditingNote(true);
+        showToast(`Restored "${restored.title || 'Note'}".`);
+        return;
+      } catch (err) {
+        showToast(err?.message || 'Restored into editor (Sign in to sync).');
+      }
+    }
+    setCurrentNote({ ...rest, id: null });
+    setShowSettings(false);
+    setActiveTab('notes');
+    setIsEditingNote(true);
+    showToast(`Restored "${rest.title || 'Note'}" into Studio.`);
+  };
+
+  const handlePermanentDeleteNote = (trashId) => {
+    setDeletedNotes((prev) => prev.filter((n) => n.trashId !== trashId));
+    showToast('Permanently deleted.');
+  };
+
+  const handleEmptyTrash = () => {
+    setDeletedNotes([]);
+    showToast('Recently Deleted emptied.');
+  };
+
+  const handleExportBackup = () => {
+    const payload = {
+      app: 'Sulat',
+      exportedAt: new Date().toISOString(),
+      notes: savedNotes,
+      deletedNotes
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sulat-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${savedNotes.length} notes backup.`);
   };
 
   const handleSaveFont = async (fontData) => {
@@ -508,48 +633,20 @@ export function App() {
     <div className="app-shell">
       {showSplash && <LaunchSplash onDone={() => setShowSplash(false)} />}
 
-      {/* Ultra-Clean Native iOS Top Bar: Module Name | Segmented Switch | Single Settings Gear */}
+      {/* Pure Apple HIG Header: Module Title + Settings (No Divider) */}
       <header className="topbar">
         <div className="ios-module-title">{moduleTitle}</div>
-
-        <nav className="main-nav" aria-label="Primary modules">
-          <button
-            id="tab-notes"
-            type="button"
-            className={`nav-tab ${activeTab === 'notes' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveTab('notes');
-              setIsEditingNote(false);
-            }}
-          >
-            <FileText size={15} />
-            Notes
-            {savedNotes.length > 0 && <span className="nav-badge">{savedNotes.length}</span>}
-          </button>
-
-          <button
-            id="tab-fonts"
-            type="button"
-            className={`nav-tab ${activeTab === 'fonts' ? 'active' : ''}`}
-            onClick={() => setActiveTab('fonts')}
-          >
-            <PenTool size={15} />
-            My Font
-            {savedFonts.length > 0 && <span className="nav-badge">{savedFonts.length}</span>}
-          </button>
-        </nav>
 
         <div className="topbar-actions">
           <button
             id="btn-open-settings"
             type="button"
-            className="apple-icon-btn"
-            style={{ width: 34, height: 34, borderRadius: '50%' }}
+            className="apple-icon-btn ios-header-gear"
             onClick={() => setShowSettings(true)}
             title="Settings"
             aria-label="Open Settings"
           >
-            <Settings size={16} />
+            <Settings size={17} strokeWidth={1.9} />
           </button>
         </div>
       </header>
@@ -623,30 +720,30 @@ export function App() {
         )}
       </main>
 
-      {/* Clean 2-Tab Mobile iOS Bottom Bar */}
-      <nav
-        className="mobile-tabbar"
-        style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}
-        aria-label="Mobile navigation"
-      >
+      {/* Apple HIG Floating iOS Glass Bottom Pill Tab Bar (No Divider) */}
+      <nav className="ios-floating-tabbar" aria-label="Primary navigation">
         <button
+          id="tab-notes"
           type="button"
-          className={`mobile-tab-btn ${activeTab === 'notes' ? 'active' : ''}`}
+          className={`ios-float-tab ${activeTab === 'notes' ? 'active' : ''}`}
           onClick={() => {
             setActiveTab('notes');
             setIsEditingNote(false);
           }}
         >
-          <FileText size={19} strokeWidth={activeTab === 'notes' ? 2.2 : 1.75} />
+          <FileText size={17} strokeWidth={activeTab === 'notes' ? 2.2 : 1.75} />
           <span>Notes</span>
+          {savedNotes.length > 0 && <span className="ios-float-badge">{savedNotes.length}</span>}
         </button>
         <button
+          id="tab-fonts"
           type="button"
-          className={`mobile-tab-btn ${activeTab === 'fonts' ? 'active' : ''}`}
+          className={`ios-float-tab ${activeTab === 'fonts' ? 'active' : ''}`}
           onClick={() => setActiveTab('fonts')}
         >
-          <PenTool size={19} strokeWidth={activeTab === 'fonts' ? 2.2 : 1.75} />
+          <PenTool size={17} strokeWidth={activeTab === 'fonts' ? 2.2 : 1.75} />
           <span>My Font</span>
+          {savedFonts.length > 0 && <span className="ios-float-badge">{savedFonts.length}</span>}
         </button>
       </nav>
 
@@ -667,6 +764,15 @@ export function App() {
           user={user}
           themeMode={themeMode}
           onChangeThemeMode={setThemeMode}
+          defaultPaper={defaultPaper}
+          onChangeDefaultPaper={setDefaultPaper}
+          deletedNotes={deletedNotes}
+          onRestoreDeletedNote={handleRestoreDeletedNote}
+          onPermanentDeleteNote={handlePermanentDeleteNote}
+          onEmptyTrash={handleEmptyTrash}
+          onExportBackup={handleExportBackup}
+          noteCount={savedNotes.length}
+          fontCount={savedFonts.length}
           isStandaloneApp={isStandaloneApp}
           canInstallPwa={Boolean(installPromptEvent)}
           onSignIn={handleManualSignIn}
