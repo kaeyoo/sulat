@@ -3027,3 +3027,58 @@ input[type='range'] {
   accent-color: #f5f5f7;
 }
 
+/* ===== Yellow Pad Brand Variety Selector (Victory / Valiant / Classic) ===== */
+.pad-brand-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.pad-brand-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 11px;
+  border: 0.5px solid var(--separator-strong);
+  background: var(--bg-grouped);
+  color: var(--label-primary);
+  font-family: var(--font-system);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.pad-brand-chip:hover {
+  border-color: var(--label-secondary);
+}
+
+.pad-brand-chip.active {
+  border-color: var(--label-primary);
+  background: var(--bg-elevated);
+  box-shadow: 0 0 0 1px var(--label-primary);
+}
+
+.pad-brand-swatch {
+  width: 100%;
+  height: 18px;
+  border-radius: 5px;
+  border: 0.5px solid rgba(0, 0, 0, 0.14);
+  position: relative;
+  overflow: hidden;
+}
+
+.pad-brand-name {
+  font-size: 0.77rem;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.pad-brand-sub {
+  font-size: 0.64rem;
+  color: var(--label-tertiary);
+  line-height: 1.2;
+}
+
+

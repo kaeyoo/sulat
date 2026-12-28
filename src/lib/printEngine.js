@@ -378,27 +378,101 @@ export function printNotesDocument({
             "></div>`
           : '';
 
+      const showRedMargin = paperPreset.hasRedMargin !== false;
+      const padBrand = paperPreset.padBrand || 'none';
+      const topGlueHtml =
+        !inkOnly && !customPaperUrl && paperPreset.topGlueColor
+          ? `<div style="position:absolute;top:0;left:0;right:0;height:1.2mm;background:${paperPreset.topGlueColor};opacity:0.86;"></div>`
+          : '';
+
       const rulesHtml =
         !inkOnly && !customPaperUrl && paperPreset.ruled
           ? Array.from({ length: linesPerPage + 1 }, (_, i) => {
               const top = (calibration.marginTopMm + i * calibration.lineSpacingMm).toFixed(2);
-              return `<div style="position:absolute;left:0;right:0;top:${top}mm;border-top:0.25mm solid ${paperPreset.ruleColor};"></div>`;
+              const isEdgeDot = paperPreset.dottedEdgeRules && (i === 0 || i === linesPerPage);
+              return `<div style="position:absolute;left:0;right:0;top:${top}mm;border-top:0.25mm solid ${paperPreset.ruleColor};"></div>${
+                isEdgeDot
+                  ? `<div style="position:absolute;left:6mm;right:6mm;top:${(Number(top) + (i === 0 ? 0.55 : -0.75)).toFixed(2)}mm;border-top:0.32mm dotted ${paperPreset.ruleColor};opacity:0.75;"></div>`
+                  : ''
+              }`;
             }).join('') +
-            `<div style="position:absolute;top:0;bottom:0;left:${calibration.marginLeftMm}mm;border-left:0.35mm solid ${paperPreset.marginRuleColor};"></div>` +
-            (paperPreset.doubleMargin
-              ? `<div style="position:absolute;top:0;bottom:0;left:${(calibration.marginLeftMm + 1.4).toFixed(2)}mm;border-left:0.25mm solid ${paperPreset.marginRuleColor};"></div>`
+            (showRedMargin
+              ? `<div style="position:absolute;top:0;bottom:0;left:${calibration.marginLeftMm}mm;border-left:0.35mm solid ${paperPreset.marginRuleColor};"></div>` +
+                (paperPreset.doubleMargin
+                  ? `<div style="position:absolute;top:0;bottom:0;left:${(calibration.marginLeftMm + 1.4).toFixed(2)}mm;border-left:0.25mm solid ${paperPreset.marginRuleColor};"></div>`
+                  : '')
               : '')
           : '';
 
+      // Authentic Victory & Valiant paper-printed boxes, watermarks & brand logos (hidden on Ink Only print)
+      let brandPaperHtml = '';
+      if (!inkOnly && !customPaperUrl && padBrand === 'victory') {
+        const boxTop = Math.max(5.5, calibration.marginTopMm - 19.5).toFixed(2);
+        const boxRight = Math.max(7, calibration.marginRightMm - 2).toFixed(2);
+        const brandBottom = Math.max(4.5, calibration.marginBottomMm * 0.32).toFixed(2);
+        brandPaperHtml = `
+          <div style="position:absolute;left:${boxRight}mm;top:${boxTop}mm;width:54mm;height:13.2mm;border:0.32mm solid ${paperPreset.ruleColor};opacity:0.09;transform:scaleX(-1);pointer-events:none;font-family:Arial,sans-serif;font-size:2.9mm;color:${paperPreset.ruleColor};">
+            <div style="height:50%;border-bottom:0.28mm solid ${paperPreset.ruleColor};padding:0.9mm 1.8mm;">NO.:</div>
+            <div style="height:50%;padding:0.9mm 1.8mm;">DATE:</div>
+          </div>
+          <div style="position:absolute;right:${boxRight}mm;top:${boxTop}mm;width:54mm;height:13.2mm;border:0.32mm solid #447A76;font-family:'Helvetica Neue',Arial,sans-serif;font-size:2.9mm;letter-spacing:0.03em;color:#3E7571;">
+            <div style="height:50%;border-bottom:0.28mm solid #447A76;display:flex;align-items:center;padding:0 2mm;">NO.:</div>
+            <div style="height:50%;display:flex;align-items:center;padding:0 2mm;">DATE:</div>
+          </div>
+          <div style="position:absolute;left:0;right:0;bottom:${brandBottom}mm;display:flex;align-items:center;justify-content:center;gap:1.6mm;color:#3B8492;pointer-events:none;">
+            <svg width="5.2mm" height="5.2mm" viewBox="0 0 28 28" fill="none">
+              <path d="M5 6 C8 12 10 18 13.5 24 C17 17 20 11 23 5 C19.5 8 16.5 12 14 17 C11.5 12 9 8.5 5 6 Z" fill="#3B8492"/>
+              <path d="M9.5 4.5 C12 9 13 13 14.2 17 C16 12 18.2 7.5 20.5 4.2" stroke="#3B8492" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+            <span style="font-family:Georgia,'Times New Roman',serif;font-size:4.2mm;font-weight:700;letter-spacing:0.06em;">VICTORY</span>
+          </div>
+        `;
+      } else if (!inkOnly && !customPaperUrl && padBrand === 'valiant') {
+        const dateTop = Math.max(7.5, calibration.marginTopMm - 11.5).toFixed(2);
+        const dateRight = Math.max(12, calibration.marginRightMm).toFixed(2);
+        const brandBottom = Math.max(4, calibration.marginBottomMm * 0.28).toFixed(2);
+        brandPaperHtml = `
+          <div style="position:absolute;right:${dateRight}mm;top:${dateTop}mm;display:flex;align-items:baseline;gap:1.6mm;font-family:'Helvetica Neue',Arial,sans-serif;font-size:3.1mm;color:#4C7838;">
+            <span>Date :</span>
+            <span style="display:inline-block;width:44mm;border-bottom:0.28mm solid #5B833E;"></span>
+          </div>
+          <div style="position:absolute;right:${dateRight}mm;bottom:${brandBottom}mm;display:flex;flex-direction:column;align-items:flex-end;pointer-events:none;">
+            <span style="font-family:'Arial Black','Helvetica Neue',sans-serif;font-size:4.1mm;font-weight:800;letter-spacing:0.04em;line-height:1;color:#2D7A3C;">VALIANT</span>
+            <span style="display:block;width:100%;height:1.1mm;margin-top:0.45mm;background:linear-gradient(90deg,#3C8B42 0%,#5CA84A 100%);border-radius:0.3mm;"></span>
+          </div>
+        `;
+      }
+
+      // Handwritten values placed inside Victory NO./DATE box or Valiant Date line (prints even in Ink Only mode!)
+      let brandInkHtml = '';
+      if (padBrand === 'victory' && (note.padNo || note.noteDate)) {
+        const boxTop = Math.max(5.5, calibration.marginTopMm - 19.5);
+        const boxRight = Math.max(7, calibration.marginRightMm - 2);
+        brandInkHtml = `
+          <div style="position:absolute;right:${boxRight}mm;top:${boxTop}mm;width:54mm;height:13.2mm;font-size:${(fontSizeMm * 0.78).toFixed(2)}mm;line-height:1;">
+            <div style="height:50%;display:flex;align-items:center;padding-left:11.5mm;">${escapeHtml(note.padNo || '')}</div>
+            <div style="height:50%;display:flex;align-items:center;padding-left:13.5mm;">${escapeHtml(note.noteDate || '')}</div>
+          </div>
+        `;
+      } else if (padBrand === 'valiant' && note.noteDate) {
+        const dateTop = Math.max(7.5, calibration.marginTopMm - 12.6);
+        const dateRight = Math.max(12, calibration.marginRightMm);
+        brandInkHtml = `
+          <div style="position:absolute;right:${dateRight}mm;top:${dateTop}mm;width:43mm;text-align:center;font-size:${(fontSizeMm * 0.78).toFixed(2)}mm;line-height:1;">
+            ${escapeHtml(note.noteDate || '')}
+          </div>
+        `;
+      }
+
       const headerHtml =
         note.showHeader && pageIdx === 0
-          ? `<div style="position:absolute;left:${calibration.marginLeftMm + 2}mm;right:${calibration.marginRightMm}mm;top:${Math.max(4, calibration.marginTopMm - 15)}mm;display:flex;justify-content:space-between;font-size:${(fontSizeMm * 0.82).toFixed(2)}mm;line-height:1.15;">
+          ? `<div style="position:absolute;left:${(showRedMargin ? calibration.marginLeftMm + 2 : Math.max(10, calibration.marginLeftMm * 0.5)).toFixed(1)}mm;right:${padBrand === 'victory' || padBrand === 'valiant' ? 72 : calibration.marginRightMm}mm;top:${Math.max(4, calibration.marginTopMm - 15)}mm;display:flex;justify-content:space-between;font-size:${(fontSizeMm * 0.82).toFixed(2)}mm;line-height:1.15;">
               <div>
                 <div>${escapeHtml(note.studentName ? `Name: ${note.studentName}` : '')}</div>
                 <div>${escapeHtml(note.section ? `Section: ${note.section}` : '')}</div>
               </div>
               <div style="text-align:right;">
-                <div>${escapeHtml(note.noteDate || '')}</div>
+                <div>${padBrand === 'victory' || padBrand === 'valiant' ? '' : escapeHtml(note.noteDate || '')}</div>
                 <div>${escapeHtml(note.subject || '')}</div>
               </div>
             </div>`
@@ -428,10 +502,13 @@ export function printNotesDocument({
       return `
         <div class="sheet" style="background:${sheetBg};">
           ${customBgHtml}
+          ${topGlueHtml}
           ${smudgeHtml}
           ${rulesHtml}
+          ${brandPaperHtml}
           <div class="ink-layer" style="transform:translate(${calibration.offsetXMm}mm, ${calibration.offsetYMm}mm) scale(${(calibration.scaleX / 100).toFixed(4)}, ${(calibration.scaleY / 100).toFixed(4)}) rotate(${calibration.rotationDeg}deg);">
             ${headerHtml}
+            ${brandInkHtml}
             ${linesHtml}
             ${canvasSvg}
           </div>
@@ -505,6 +582,9 @@ export async function exportPageToPng({
   ctx.fillStyle = paperPreset.bgColor || '#FFFFFF';
   ctx.fillRect(0, 0, w, h);
 
+  const showRedMargin = paperPreset.hasRedMargin !== false;
+  const padBrand = paperPreset.padBrand || 'none';
+
   if (customPaperUrl) {
     await new Promise((resolve) => {
       const img = new Image();
@@ -517,6 +597,11 @@ export async function exportPageToPng({
       img.src = customPaperUrl;
     });
   } else {
+    if (paperPreset.topGlueColor) {
+      ctx.fillStyle = paperPreset.topGlueColor;
+      ctx.fillRect(0, 0, w, 1.2 * dpiScale);
+    }
+
     // Organic paper smudges & aged warmth
     const s = Math.max(0, Math.min(1, paperSmudge / 100));
     if (s > 0.02) {
@@ -544,20 +629,101 @@ export async function exportPageToPng({
         ctx.moveTo(0, y);
         ctx.lineTo(w, y);
         ctx.stroke();
+
+        if (paperPreset.dottedEdgeRules && (i === 0 || i === linesPerPage)) {
+          ctx.save();
+          ctx.setLineDash([1.5, 16]);
+          ctx.lineWidth = Math.max(1.2, 0.35 * dpiScale);
+          const dotY = y + (i === 0 ? 0.7 : -0.8) * dpiScale;
+          ctx.beginPath();
+          ctx.moveTo(6 * dpiScale, dotY);
+          ctx.lineTo(w - 6 * dpiScale, dotY);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
-      ctx.strokeStyle = paperPreset.marginRuleColor;
-      ctx.lineWidth = Math.max(1, 0.35 * dpiScale);
-      ctx.beginPath();
-      ctx.moveTo(calibration.marginLeftMm * dpiScale, 0);
-      ctx.lineTo(calibration.marginLeftMm * dpiScale, h);
-      ctx.stroke();
-      if (paperPreset.doubleMargin) {
-        ctx.lineWidth = Math.max(1, 0.22 * dpiScale);
+
+      if (showRedMargin) {
+        ctx.strokeStyle = paperPreset.marginRuleColor;
+        ctx.lineWidth = Math.max(1, 0.35 * dpiScale);
         ctx.beginPath();
-        ctx.moveTo((calibration.marginLeftMm + 1.4) * dpiScale, 0);
-        ctx.lineTo((calibration.marginLeftMm + 1.4) * dpiScale, h);
+        ctx.moveTo(calibration.marginLeftMm * dpiScale, 0);
+        ctx.lineTo(calibration.marginLeftMm * dpiScale, h);
         ctx.stroke();
+        if (paperPreset.doubleMargin) {
+          ctx.lineWidth = Math.max(1, 0.22 * dpiScale);
+          ctx.beginPath();
+          ctx.moveTo((calibration.marginLeftMm + 1.4) * dpiScale, 0);
+          ctx.lineTo((calibration.marginLeftMm + 1.4) * dpiScale, h);
+          ctx.stroke();
+        }
       }
+    }
+
+    // Authentic Victory & Valiant PNG Brand Chrome
+    if (padBrand === 'victory') {
+      const boxW = 54 * dpiScale;
+      const boxH = 13.2 * dpiScale;
+      const boxX = w - Math.max(7, calibration.marginRightMm - 2) * dpiScale - boxW;
+      const boxY = Math.max(5.5, calibration.marginTopMm - 19.5) * dpiScale;
+      ctx.save();
+      ctx.strokeStyle = '#447A76';
+      ctx.fillStyle = '#3E7571';
+      ctx.lineWidth = Math.max(1.2, 0.32 * dpiScale);
+      ctx.strokeRect(boxX, boxY, boxW, boxH);
+      ctx.beginPath();
+      ctx.moveTo(boxX, boxY + boxH * 0.5);
+      ctx.lineTo(boxX + boxW, boxY + boxH * 0.5);
+      ctx.stroke();
+      ctx.font = `500 ${2.9 * dpiScale}px "Helvetica Neue", Arial, sans-serif`;
+      ctx.textBaseline = 'middle';
+      ctx.fillText('NO.:', boxX + 2 * dpiScale, boxY + boxH * 0.26);
+      ctx.fillText('DATE:', boxX + 2 * dpiScale, boxY + boxH * 0.76);
+
+      // Center Bottom VICTORY Mark
+      const footerY = h - Math.max(6.5, calibration.marginBottomMm * 0.44) * dpiScale;
+      ctx.fillStyle = '#3B8492';
+      ctx.font = `700 ${4.2 * dpiScale}px Georgia, "Times New Roman", serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText('VICTORY', w * 0.5 + 3.2 * dpiScale, footerY);
+      // V-emblem to the left of VICTORY
+      const vx = w * 0.5 - 11.5 * dpiScale;
+      ctx.beginPath();
+      ctx.moveTo(vx - 2.4 * dpiScale, footerY - 2.4 * dpiScale);
+      ctx.lineTo(vx, footerY + 2.2 * dpiScale);
+      ctx.lineTo(vx + 2.6 * dpiScale, footerY - 2.6 * dpiScale);
+      ctx.lineTo(vx + 1.2 * dpiScale, footerY - 2.2 * dpiScale);
+      ctx.lineTo(vx, footerY + 0.3 * dpiScale);
+      ctx.lineTo(vx - 1.1 * dpiScale, footerY - 2.1 * dpiScale);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    } else if (padBrand === 'valiant') {
+      const rightPad = Math.max(12, calibration.marginRightMm) * dpiScale;
+      const dateY = Math.max(9.5, calibration.marginTopMm - 9.2) * dpiScale;
+      ctx.save();
+      ctx.fillStyle = '#4C7838';
+      ctx.strokeStyle = '#5B833E';
+      ctx.font = `500 ${3.1 * dpiScale}px "Helvetica Neue", Arial, sans-serif`;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText('Date :', w - rightPad - 45 * dpiScale, dateY);
+      ctx.lineWidth = Math.max(1.2, 0.28 * dpiScale);
+      ctx.beginPath();
+      ctx.moveTo(w - rightPad - 43.5 * dpiScale, dateY + 0.4 * dpiScale);
+      ctx.lineTo(w - rightPad, dateY + 0.4 * dpiScale);
+      ctx.stroke();
+
+      // Bottom-Right VALIANT Mark
+      const footY = h - Math.max(6.2, calibration.marginBottomMm * 0.42) * dpiScale;
+      ctx.fillStyle = '#2D7A3C';
+      ctx.font = `800 ${4.1 * dpiScale}px "Arial Black", "Helvetica Neue", sans-serif`;
+      ctx.textAlign = 'right';
+      const labelW = ctx.measureText('VALIANT').width;
+      ctx.fillText('VALIANT', w - rightPad, footY);
+      ctx.fillStyle = '#489844';
+      ctx.fillRect(w - rightPad - labelW, footY + 0.9 * dpiScale, labelW, 1.15 * dpiScale);
+      ctx.restore();
     }
   }
 
@@ -570,16 +736,38 @@ export async function exportPageToPng({
   ctx.font = `${fontSizePx}px ${fontCss}`;
   ctx.textBaseline = 'alphabetic';
 
+  // Handwritten values inside Victory box or Valiant Date line
+  if (padBrand === 'victory' && (note.padNo || note.noteDate)) {
+    const boxW = 54 * dpiScale;
+    const boxH = 13.2 * dpiScale;
+    const boxX = w - Math.max(7, calibration.marginRightMm - 2) * dpiScale - boxW;
+    const boxY = Math.max(5.5, calibration.marginTopMm - 19.5) * dpiScale;
+    ctx.save();
+    ctx.font = `${fontSizePx * 0.78}px ${fontCss}`;
+    ctx.textBaseline = 'middle';
+    if (note.padNo) ctx.fillText(note.padNo, boxX + 11.5 * dpiScale, boxY + boxH * 0.27);
+    if (note.noteDate) ctx.fillText(note.noteDate, boxX + 13.5 * dpiScale, boxY + boxH * 0.77);
+    ctx.restore();
+  } else if (padBrand === 'valiant' && note.noteDate) {
+    const rightPad = Math.max(12, calibration.marginRightMm) * dpiScale;
+    const dateY = Math.max(9.2, calibration.marginTopMm - 9.5) * dpiScale;
+    ctx.save();
+    ctx.font = `${fontSizePx * 0.78}px ${fontCss}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(note.noteDate, w - rightPad - 21.5 * dpiScale, dateY);
+    ctx.restore();
+  }
+
   if (note.showHeader && pageIndex === 0) {
     ctx.save();
     ctx.font = `${fontSizePx * 0.82}px ${fontCss}`;
-    const hx = (calibration.marginLeftMm + 2) * dpiScale;
+    const hx = (showRedMargin ? calibration.marginLeftMm + 2 : Math.max(10, calibration.marginLeftMm * 0.5)) * dpiScale;
     const hy = Math.max(8, calibration.marginTopMm - 10) * dpiScale;
     if (note.studentName) ctx.fillText(`Name: ${note.studentName}`, hx, hy);
     if (note.section) ctx.fillText(`Section: ${note.section}`, hx, hy + fontSizePx * 0.95);
     ctx.textAlign = 'right';
-    const rx = (calibration.paperWidthMm - calibration.marginRightMm) * dpiScale;
-    if (note.noteDate) ctx.fillText(note.noteDate, rx, hy);
+    const rx = (calibration.paperWidthMm - (padBrand === 'victory' || padBrand === 'valiant' ? 72 : calibration.marginRightMm)) * dpiScale;
+    if (note.noteDate && padBrand !== 'victory' && padBrand !== 'valiant') ctx.fillText(note.noteDate, rx, hy);
     if (note.subject) ctx.fillText(note.subject, rx, hy + fontSizePx * 0.95);
     ctx.restore();
   }

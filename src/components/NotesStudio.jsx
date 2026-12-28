@@ -46,9 +46,10 @@ import {
 import {
   PAPER_PRESETS,
   PAPER_PRESET_LIST,
+  YELLOW_PAD_BRANDS,
+  resolvePaperAppearance,
   INK_COLORS,
   HANDWRITING_PRESETS,
-  SAMPLE_LECTURE_NOTE,
   createDefaultCalibration
 } from '../lib/paperPresets.js';
 import {
@@ -160,15 +161,6 @@ export function NotesStudio({
   const [scanParsed, setScanParsed] = useState('');
   const [ocrState, setOcrState] = useState({ running: false, status: '', progress: 0, confidence: null });
 
-  const paperPreset = PAPER_PRESETS[note.paperPreset] || PAPER_PRESETS.yellow_legal;
-  const activeFont = allFonts.find((f) => f.id === note.fontId) || allFonts[0];
-  const activeFontFamily = activeFont?.isCustom
-    ? `'${activeFont.cssFamily}', 'Kalam', cursive`
-    : activeFont?.cssFamily || "'Kalam', cursive";
-
-  const letterSkew = Number.isFinite(Number(note.letterSkew)) ? Number(note.letterSkew) : -5;
-  const sizeVariance = Number.isFinite(Number(note.sizeVariance)) ? Number(note.sizeVariance) : 36;
-
   const canvasElements = useMemo(() => {
     if (Array.isArray(note.canvasElements)) return note.canvasElements;
     if (typeof note.canvasJson === 'string' && note.canvasJson.trim()) {
@@ -181,6 +173,32 @@ export function NotesStudio({
     }
     return [];
   }, [note.canvasElements, note.canvasJson]);
+
+  const styleMeta = useMemo(
+    () => canvasElements.find((el) => el.type === 'style_meta') || {},
+    [canvasElements]
+  );
+  const textAlign = styleMeta.textAlign || 'left';
+  const textUnderline = Boolean(styleMeta.textUnderline);
+  const textStrike = Boolean(styleMeta.textStrike);
+  const charSpacing = Number.isFinite(Number(styleMeta.charSpacing))
+    ? Number(styleMeta.charSpacing)
+    : 0;
+  const yellowPadBrand = styleMeta.yellowPadBrand || 'victory';
+  const padNo = typeof styleMeta.padNo === 'string' ? styleMeta.padNo : '';
+
+  const basePaperPreset = PAPER_PRESETS[note.paperPreset] || PAPER_PRESETS.yellow_legal;
+  const paperPreset = useMemo(
+    () => resolvePaperAppearance(basePaperPreset, yellowPadBrand),
+    [basePaperPreset, yellowPadBrand]
+  );
+  const activeFont = allFonts.find((f) => f.id === note.fontId) || allFonts[0];
+  const activeFontFamily = activeFont?.isCustom
+    ? `'${activeFont.cssFamily}', 'Kalam', cursive`
+    : activeFont?.cssFamily || "'Kalam', cursive";
+
+  const letterSkew = Number.isFinite(Number(note.letterSkew)) ? Number(note.letterSkew) : -5;
+  const sizeVariance = Number.isFinite(Number(note.sizeVariance)) ? Number(note.sizeVariance) : 36;
 
   const updateCanvasElements = (nextElements, recordUndo = true) => {
     if (recordUndo) {
@@ -293,17 +311,6 @@ export function NotesStudio({
     ]
   );
 
-  const styleMeta = useMemo(
-    () => canvasElements.find((el) => el.type === 'style_meta') || {},
-    [canvasElements]
-  );
-  const textAlign = styleMeta.textAlign || 'left';
-  const textUnderline = Boolean(styleMeta.textUnderline);
-  const textStrike = Boolean(styleMeta.textStrike);
-  const charSpacing = Number.isFinite(Number(styleMeta.charSpacing))
-    ? Number(styleMeta.charSpacing)
-    : 0;
-
   const updateTextStyle = (patch) => {
     const others = canvasElements.filter((el) => el.type !== 'style_meta');
     const nextMeta = {
@@ -313,6 +320,8 @@ export function NotesStudio({
       textUnderline,
       textStrike,
       charSpacing,
+      yellowPadBrand,
+      padNo,
       ...patch
     };
     const next = [...others, nextMeta];
@@ -337,6 +346,8 @@ export function NotesStudio({
       textUnderline,
       textStrike,
       charSpacing,
+      yellowPadBrand,
+      padNo,
       canvasJson: JSON.stringify(canvasElements)
     }),
     [
@@ -352,6 +363,8 @@ export function NotesStudio({
       textUnderline,
       textStrike,
       charSpacing,
+      yellowPadBrand,
+      padNo,
       canvasElements
     ]
   );
@@ -1047,6 +1060,91 @@ export function NotesStudio({
                       ))}
                     </select>
                   </div>
+
+                  {/* Yellow Pad Brand Variety (Victory / Valiant / Classic Legal) */}
+                  {paperPreset.isYellowPad && !customPaperUrl && (
+                    <div className="field" style={{ marginBottom: 12 }}>
+                      <label>Yellow Pad Variety</label>
+                      <div className="pad-brand-grid" role="radiogroup" aria-label="Yellow pad brand variety">
+                        {YELLOW_PAD_BRANDS.map((brand) => {
+                          const active = yellowPadBrand === brand.id;
+                          return (
+                            <button
+                              key={brand.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              className={`pad-brand-chip ${active ? 'active' : ''}`}
+                              onClick={() => updateTextStyle({ yellowPadBrand: brand.id })}
+                            >
+                              <span
+                                className="pad-brand-swatch"
+                                style={{
+                                  background: `linear-gradient(160deg, ${brand.bgColor}, ${brand.bgTone2})`
+                                }}
+                              >
+                                {brand.topGlueColor && (
+                                  <span
+                                    style={{
+                                      position: 'absolute',
+                                      top: 0,
+                                      left: 0,
+                                      right: 0,
+                                      height: 2,
+                                      background: brand.topGlueColor
+                                    }}
+                                  />
+                                )}
+                                <span
+                                  style={{
+                                    position: 'absolute',
+                                    left: 0,
+                                    right: 0,
+                                    top: '45%',
+                                    borderTop: `1px solid ${brand.ruleColor}`
+                                  }}
+                                />
+                                <span
+                                  style={{
+                                    position: 'absolute',
+                                    left: 0,
+                                    right: 0,
+                                    top: '75%',
+                                    borderTop: `1px solid ${brand.ruleColor}`
+                                  }}
+                                />
+                                {brand.hasRedMargin && (
+                                  <span
+                                    style={{
+                                      position: 'absolute',
+                                      top: 0,
+                                      bottom: 0,
+                                      left: 7,
+                                      borderLeft: `1.5px solid ${brand.marginRuleColor}`
+                                    }}
+                                  />
+                                )}
+                                {brand.id === 'victory' && (
+                                  <span
+                                    style={{
+                                      position: 'absolute',
+                                      right: 3,
+                                      top: 2,
+                                      width: 11,
+                                      height: 5,
+                                      border: '0.8px solid #3E7571'
+                                    }}
+                                  />
+                                )}
+                              </span>
+                              <span className="pad-brand-name">{brand.name}</span>
+                              <span className="pad-brand-sub">{brand.sub}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Upload or Photograph Your Real Paper */}
                   <div className="section-label" style={{ marginBottom: 6 }}>
@@ -1796,6 +1894,23 @@ export function NotesStudio({
                 />
               ) : (
                 <>
+                  {/* Thin gummed pad top strip (Valiant) */}
+                  {paperPreset.topGlueColor && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: `${Math.max(2, 1.2 * pxPerMm)}px`,
+                        background: paperPreset.topGlueColor,
+                        opacity: 0.88,
+                        pointerEvents: 'none',
+                        zIndex: 2
+                      }}
+                    />
+                  )}
+
                   {/* Realistic Organic Smudge & Paper Fiber Grain */}
                   {smudgeOpacity > 0.01 && (
                     <>
@@ -1810,7 +1925,7 @@ export function NotesStudio({
                     </>
                   )}
 
-                  {/* Authentic Colored Ruling & Double Red Margin Lines */}
+                  {/* Authentic Colored Ruling & Optional Red Margin Lines */}
                   {paperPreset.ruled && (
                     <>
                       {Array.from({ length: linesPerPage + 1 }, (_, i) => {
@@ -1818,40 +1933,338 @@ export function NotesStudio({
                           (effectiveCalibration.marginTopMm +
                             i * effectiveCalibration.lineSpacingMm) *
                           pxPerMm;
+                        const isEdgeDot =
+                          paperPreset.dottedEdgeRules && (i === 0 || i === linesPerPage);
                         return (
-                          <div
-                            key={i}
-                            style={{
-                              position: 'absolute',
-                              left: 0,
-                              right: 0,
-                              top: `${yPx}px`,
-                              borderTop: `${Math.max(1, 0.25 * pxPerMm)}px solid ${paperPreset.ruleColor}`,
-                              opacity: printMode === 'ink_only' ? 0.72 : 0.96
-                            }}
-                          />
+                          <React.Fragment key={i}>
+                            <div
+                              style={{
+                                position: 'absolute',
+                                left: 0,
+                                right: 0,
+                                top: `${yPx}px`,
+                                borderTop: `${Math.max(1, 0.25 * pxPerMm)}px solid ${paperPreset.ruleColor}`,
+                                opacity: printMode === 'ink_only' ? 0.72 : 0.96
+                              }}
+                            />
+                            {isEdgeDot && (
+                              <div
+                                style={{
+                                  position: 'absolute',
+                                  left: `${6 * pxPerMm}px`,
+                                  right: `${6 * pxPerMm}px`,
+                                  top: `${yPx + (i === 0 ? 0.55 : -0.75) * pxPerMm}px`,
+                                  borderTop: `${Math.max(1, 0.34 * pxPerMm)}px dotted ${paperPreset.ruleColor}`,
+                                  opacity: 0.72,
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                            )}
+                          </React.Fragment>
                         );
                       })}
+                      {paperPreset.hasRedMargin !== false && (
+                        <>
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: 0,
+                              bottom: 0,
+                              left: `${effectiveCalibration.marginLeftMm * pxPerMm}px`,
+                              borderLeft: `${Math.max(1, 0.35 * pxPerMm)}px solid ${paperPreset.marginRuleColor}`
+                            }}
+                          />
+                          {paperPreset.doubleMargin && (
+                            <div
+                              style={{
+                                position: 'absolute',
+                                top: 0,
+                                bottom: 0,
+                                left: `${(effectiveCalibration.marginLeftMm + 1.4) * pxPerMm}px`,
+                                borderLeft: `${Math.max(1, 0.24 * pxPerMm)}px solid ${paperPreset.marginRuleColor}`
+                              }}
+                            />
+                          )}
+                        </>
+                      )}
+                    </>
+                  )}
+
+                  {/* Authentic Victory Brand Pad Elements (Upper-Right NO./DATE Box + Faint Back Ghost + Bottom-Center VICTORY Mark) */}
+                  {paperPreset.padBrand === 'victory' && (
+                    <>
+                      {/* Subtle mirrored bleed-through ghost box on top-left just like real Victory paper */}
                       <div
+                        aria-hidden="true"
                         style={{
                           position: 'absolute',
-                          top: 0,
-                          bottom: 0,
-                          left: `${effectiveCalibration.marginLeftMm * pxPerMm}px`,
-                          borderLeft: `${Math.max(1, 0.35 * pxPerMm)}px solid ${paperPreset.marginRuleColor}`
+                          left: `${Math.max(7, effectiveCalibration.marginRightMm - 2) * pxPerMm}px`,
+                          top: `${Math.max(5.5, effectiveCalibration.marginTopMm - 19.5) * pxPerMm}px`,
+                          width: `${54 * pxPerMm}px`,
+                          height: `${13.2 * pxPerMm}px`,
+                          border: `${Math.max(1, 0.32 * pxPerMm)}px solid ${paperPreset.ruleColor}`,
+                          opacity: 0.085,
+                          transform: 'scaleX(-1)',
+                          pointerEvents: 'none',
+                          fontFamily: 'Arial, sans-serif',
+                          fontSize: `${2.8 * pxPerMm}px`,
+                          color: paperPreset.ruleColor
                         }}
-                      />
-                      {paperPreset.doubleMargin && (
+                      >
                         <div
                           style={{
-                            position: 'absolute',
-                            top: 0,
-                            bottom: 0,
-                            left: `${(effectiveCalibration.marginLeftMm + 1.4) * pxPerMm}px`,
-                            borderLeft: `${Math.max(1, 0.24 * pxPerMm)}px solid ${paperPreset.marginRuleColor}`
+                            height: '50%',
+                            borderBottom: `${Math.max(1, 0.28 * pxPerMm)}px solid ${paperPreset.ruleColor}`,
+                            display: 'flex',
+                            alignItems: 'center',
+                            padding: `0 ${2 * pxPerMm}px`
+                          }}
+                        >
+                          NO.:
+                        </div>
+                        <div
+                          style={{
+                            height: '50%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            padding: `0 ${2 * pxPerMm}px`
+                          }}
+                        >
+                          DATE:
+                        </div>
+                      </div>
+
+                      {/* Upper-Right Interactive NO.: / DATE: Box */}
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                          position: 'absolute',
+                          right: `${Math.max(7, effectiveCalibration.marginRightMm - 2) * pxPerMm}px`,
+                          top: `${Math.max(5.5, effectiveCalibration.marginTopMm - 19.5) * pxPerMm}px`,
+                          width: `${54 * pxPerMm}px`,
+                          height: `${13.2 * pxPerMm}px`,
+                          border: `${Math.max(1, 0.34 * pxPerMm)}px solid #447A76`,
+                          zIndex: 4,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          background: 'transparent'
+                        }}
+                      >
+                        <div
+                          style={{
+                            flex: 1,
+                            borderBottom: `${Math.max(1, 0.28 * pxPerMm)}px solid #447A76`,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: `${1.5 * pxPerMm}px`,
+                            padding: `0 ${1.8 * pxPerMm}px`
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontFamily: "'Helvetica Neue', Arial, sans-serif",
+                              fontSize: `${2.8 * pxPerMm}px`,
+                              letterSpacing: '0.03em',
+                              color: '#3E7571',
+                              flexShrink: 0,
+                              userSelect: 'none'
+                            }}
+                          >
+                            NO.:
+                          </span>
+                          <input
+                            className="paper-inline-meta"
+                            value={padNo}
+                            aria-label="Victory pad number"
+                            placeholder=""
+                            style={{
+                              width: '100%',
+                              fontFamily: activeFontFamily,
+                              fontSize: `${fontSizePx * 0.76}px`,
+                              color: note.inkColor || '#111111',
+                              lineHeight: 1
+                            }}
+                            onChange={(e) =>
+                              updateTextStyle({ padNo: sanitizePaperText(e.target.value, 24) })
+                            }
+                          />
+                        </div>
+                        <div
+                          style={{
+                            flex: 1,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: `${1.5 * pxPerMm}px`,
+                            padding: `0 ${1.8 * pxPerMm}px`
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontFamily: "'Helvetica Neue', Arial, sans-serif",
+                              fontSize: `${2.8 * pxPerMm}px`,
+                              letterSpacing: '0.03em',
+                              color: '#3E7571',
+                              flexShrink: 0,
+                              userSelect: 'none'
+                            }}
+                          >
+                            DATE:
+                          </span>
+                          <input
+                            className="paper-inline-meta"
+                            value={note.noteDate || ''}
+                            aria-label="Victory pad date"
+                            placeholder=""
+                            style={{
+                              width: '100%',
+                              fontFamily: activeFontFamily,
+                              fontSize: `${fontSizePx * 0.76}px`,
+                              color: note.inkColor || '#111111',
+                              lineHeight: 1
+                            }}
+                            onChange={(e) =>
+                              onChangeNote({
+                                ...note,
+                                noteDate: sanitizePaperText(e.target.value, LIMITS.NOTE_DATE_MAX)
+                              })
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      {/* Bottom-Center Authentic VICTORY Emblem & Wordmark */}
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          right: 0,
+                          bottom: `${Math.max(4.5, effectiveCalibration.marginBottomMm * 0.3) * pxPerMm}px`,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: `${1.5 * pxPerMm}px`,
+                          color: '#3B8492',
+                          pointerEvents: 'none',
+                          userSelect: 'none'
+                        }}
+                      >
+                        <svg
+                          width={5.2 * pxPerMm}
+                          height={5.2 * pxPerMm}
+                          viewBox="0 0 28 28"
+                          fill="none"
+                        >
+                          <path
+                            d="M5 6 C8 12 10 18 13.5 24 C17 17 20 11 23 5 C19.5 8 16.5 12 14 17 C11.5 12 9 8.5 5 6 Z"
+                            fill="#3B8492"
+                          />
+                          <path
+                            d="M9.5 4.5 C12 9 13 13 14.2 17 C16 12 18.2 7.5 20.5 4.2"
+                            stroke="#3B8492"
+                            strokeWidth="1.4"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                        <span
+                          style={{
+                            fontFamily: "Georgia, 'Times New Roman', serif",
+                            fontSize: `${4.1 * pxPerMm}px`,
+                            fontWeight: 700,
+                            letterSpacing: '0.06em',
+                            lineHeight: 1
+                          }}
+                        >
+                          VICTORY
+                        </span>
+                      </div>
+                    </>
+                  )}
+
+                  {/* Authentic Valiant Brand Pad Elements (Upper-Right Date Line + Bottom-Right VALIANT Mark) */}
+                  {paperPreset.padBrand === 'valiant' && (
+                    <>
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        style={{
+                          position: 'absolute',
+                          right: `${Math.max(12, effectiveCalibration.marginRightMm) * pxPerMm}px`,
+                          top: `${Math.max(7.2, effectiveCalibration.marginTopMm - 11.8) * pxPerMm}px`,
+                          display: 'flex',
+                          alignItems: 'baseline',
+                          gap: `${1.5 * pxPerMm}px`,
+                          zIndex: 4
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontFamily: "'Helvetica Neue', Arial, sans-serif",
+                            fontSize: `${3.0 * pxPerMm}px`,
+                            color: '#4C7838',
+                            userSelect: 'none'
+                          }}
+                        >
+                          Date :
+                        </span>
+                        <input
+                          className="paper-inline-meta"
+                          value={note.noteDate || ''}
+                          aria-label="Valiant pad date"
+                          style={{
+                            width: `${44 * pxPerMm}px`,
+                            borderBottom: `${Math.max(1, 0.28 * pxPerMm)}px solid #5B833E`,
+                            textAlign: 'center',
+                            fontFamily: activeFontFamily,
+                            fontSize: `${fontSizePx * 0.78}px`,
+                            color: note.inkColor || '#111111',
+                            lineHeight: 1.05
+                          }}
+                          onChange={(e) =>
+                            onChangeNote({
+                              ...note,
+                              noteDate: sanitizePaperText(e.target.value, LIMITS.NOTE_DATE_MAX)
+                            })
+                          }
+                        />
+                      </div>
+
+                      {/* Bottom-Right Authentic VALIANT Mark */}
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          position: 'absolute',
+                          right: `${Math.max(12, effectiveCalibration.marginRightMm) * pxPerMm}px`,
+                          bottom: `${Math.max(4, effectiveCalibration.marginBottomMm * 0.28) * pxPerMm}px`,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'flex-end',
+                          pointerEvents: 'none',
+                          userSelect: 'none'
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontFamily: "'Arial Black', 'Helvetica Neue', sans-serif",
+                            fontSize: `${4.0 * pxPerMm}px`,
+                            fontWeight: 800,
+                            letterSpacing: '0.04em',
+                            lineHeight: 1,
+                            color: '#2D7A3C'
+                          }}
+                        >
+                          VALIANT
+                        </span>
+                        <span
+                          style={{
+                            display: 'block',
+                            width: '100%',
+                            height: `${Math.max(2, 1.1 * pxPerMm)}px`,
+                            marginTop: `${0.45 * pxPerMm}px`,
+                            background: 'linear-gradient(90deg, #3C8B42 0%, #5CA84A 100%)',
+                            borderRadius: 1
                           }}
                         />
-                      )}
+                      </div>
                     </>
                   )}
                 </>
@@ -1906,8 +2319,8 @@ export function NotesStudio({
                   <div
                     style={{
                       position: 'absolute',
-                      left: `${(effectiveCalibration.marginLeftMm + 2) * pxPerMm}px`,
-                      right: `${effectiveCalibration.marginRightMm * pxPerMm}px`,
+                      left: `${(paperPreset.hasRedMargin !== false ? effectiveCalibration.marginLeftMm + 2 : Math.max(10, effectiveCalibration.marginLeftMm * 0.5)) * pxPerMm}px`,
+                      right: `${(paperPreset.padBrand === 'victory' || paperPreset.padBrand === 'valiant' ? 72 : effectiveCalibration.marginRightMm) * pxPerMm}px`,
                       top: `${Math.max(4, effectiveCalibration.marginTopMm - 15) * pxPerMm}px`,
                       display: 'flex',
                       justifyContent: 'space-between',
@@ -1947,20 +2360,22 @@ export function NotesStudio({
                       </div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
-                      <div>
-                        <input
-                          className="paper-inline-meta"
-                          style={{ textAlign: 'right', fontFamily: activeFontFamily, color: note.inkColor || '#111111' }}
-                          value={note.noteDate || ''}
-                          placeholder="Date…"
-                          onChange={(e) =>
-                            onChangeNote({
-                              ...note,
-                              noteDate: sanitizePaperText(e.target.value, LIMITS.NOTE_DATE_MAX)
-                            })
-                          }
-                        />
-                      </div>
+                      {paperPreset.padBrand !== 'victory' && paperPreset.padBrand !== 'valiant' && (
+                        <div>
+                          <input
+                            className="paper-inline-meta"
+                            style={{ textAlign: 'right', fontFamily: activeFontFamily, color: note.inkColor || '#111111' }}
+                            value={note.noteDate || ''}
+                            placeholder="Date…"
+                            onChange={(e) =>
+                              onChangeNote({
+                                ...note,
+                                noteDate: sanitizePaperText(e.target.value, LIMITS.NOTE_DATE_MAX)
+                              })
+                            }
+                          />
+                        </div>
+                      )}
                       <div>
                         <input
                           className="paper-inline-meta"

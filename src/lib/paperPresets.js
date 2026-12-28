@@ -150,6 +150,77 @@ export const PAPER_PRESETS = {
 
 export const PAPER_PRESET_LIST = Object.values(PAPER_PRESETS);
 
+export const YELLOW_PAD_BRANDS = [
+  {
+    id: 'victory',
+    name: 'Victory',
+    sub: 'NO./DATE box • Center mark',
+    bgColor: '#EFE7B8',
+    bgTone2: '#E7DEA8',
+    ruleColor: 'rgba(64, 114, 108, 0.72)',
+    marginRuleColor: 'transparent',
+    brandColor: '#3B8492',
+    hasRedMargin: false,
+    doubleMargin: false,
+    dottedEdgeRules: true,
+    topGlueColor: null
+  },
+  {
+    id: 'valiant',
+    name: 'Valiant',
+    sub: 'Vivid yellow • Bottom-right',
+    bgColor: '#FCF28E',
+    bgTone2: '#F6E976',
+    ruleColor: 'rgba(92, 126, 54, 0.72)',
+    marginRuleColor: 'transparent',
+    brandColor: '#2E7D3C',
+    hasRedMargin: false,
+    doubleMargin: false,
+    dottedEdgeRules: false,
+    topGlueColor: '#203874'
+  },
+  {
+    id: 'classic',
+    name: 'Classic Legal',
+    sub: 'Double red margin',
+    bgColor: '#F4E594',
+    bgTone2: '#EFE087',
+    ruleColor: 'rgba(84, 138, 178, 0.56)',
+    marginRuleColor: 'rgba(196, 84, 88, 0.58)',
+    brandColor: '#548AB2',
+    hasRedMargin: true,
+    doubleMargin: true,
+    dottedEdgeRules: false,
+    topGlueColor: null
+  }
+];
+
+export function resolvePaperAppearance(basePreset, yellowPadBrand = 'victory') {
+  if (!basePreset) return PAPER_PRESETS.yellow_legal;
+  if (!basePreset.isYellowPad) {
+    return {
+      ...basePreset,
+      padBrand: 'none',
+      hasRedMargin: Boolean(basePreset.ruled)
+    };
+  }
+  const brand =
+    YELLOW_PAD_BRANDS.find((b) => b.id === yellowPadBrand) || YELLOW_PAD_BRANDS[0];
+  return {
+    ...basePreset,
+    padBrand: brand.id,
+    bgColor: brand.bgColor,
+    bgTone2: brand.bgTone2,
+    ruleColor: brand.ruleColor,
+    marginRuleColor: brand.marginRuleColor,
+    brandColor: brand.brandColor,
+    hasRedMargin: brand.hasRedMargin,
+    doubleMargin: basePreset.id === 'lengthwise' ? false : brand.doubleMargin,
+    dottedEdgeRules: brand.dottedEdgeRules,
+    topGlueColor: brand.topGlueColor
+  };
+}
+
 export const BUILTIN_FONTS = [
   {
     id: 'builtin_kalam',
