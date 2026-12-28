@@ -1,0 +1,352 @@
+{
+  "entities": {
+    "Note": {
+      "title": "Handwritten Note",
+      "description": "A user-authored or scanner-imported note rendered in a handwriting font on ruled paper.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the note owner",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "Note title",
+          "maxLength": 140
+        },
+        "subject": {
+          "type": "string",
+          "description": "Course or subject label",
+          "maxLength": 80
+        },
+        "studentName": {
+          "type": "string",
+          "description": "Optional student name header for pad paper",
+          "maxLength": 80
+        },
+        "section": {
+          "type": "string",
+          "description": "Optional class section header",
+          "maxLength": 60
+        },
+        "noteDate": {
+          "type": "string",
+          "description": "Optional date string shown on pad header",
+          "maxLength": 40
+        },
+        "showHeader": {
+          "type": "boolean",
+          "description": "Whether to render the school pad name/section/date header"
+        },
+        "content": {
+          "type": "string",
+          "description": "Body text of the note",
+          "maxLength": 25000
+        },
+        "fontId": {
+          "type": "string",
+          "description": "ID of selected built-in or custom handwriting font",
+          "maxLength": 80
+        },
+        "calibrationId": {
+          "type": "string",
+          "description": "ID of linked printer alignment calibration profile",
+          "maxLength": 80
+        },
+        "paperPreset": {
+          "type": "string",
+          "description": "Paper preset identifier (yellow_legal, yellow_letter, intermediate, crosswise, lengthwise, a4_ruled, bond_letter)",
+          "maxLength": 40
+        },
+        "inkColor": {
+          "type": "string",
+          "description": "Hex ink color string",
+          "maxLength": 20,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "fontSizePt": {
+          "type": "number",
+          "description": "Handwriting size in points"
+        },
+        "jitter": {
+          "type": "number",
+          "description": "Vertical baseline organic jitter intensity (0-100)"
+        },
+        "slantVariance": {
+          "type": "number",
+          "description": "Per-character rotation/slant variation (0-100)"
+        },
+        "pressureVariance": {
+          "type": "number",
+          "description": "Ink pressure opacity variation (0-100)"
+        },
+        "wordSpacing": {
+          "type": "number",
+          "description": "Word spacing percentage (50-200)"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when created"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when last updated"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "content",
+        "fontId",
+        "paperPreset",
+        "inkColor",
+        "fontSizePt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HandwritingFont": {
+      "title": "Custom Handwriting Font",
+      "description": "A user-generated handwriting font compiled from a filled glyph template, past handwritten notes, or drawn strokes.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the font owner",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the custom font",
+          "maxLength": 80
+        },
+        "sourceType": {
+          "type": "string",
+          "description": "Creation source: template, notes, or drawn",
+          "maxLength": 20
+        },
+        "glyphCount": {
+          "type": "number",
+          "description": "Number of captured character glyphs"
+        },
+        "glyphsJson": {
+          "type": "string",
+          "description": "Compact JSON representation of vector glyph contours and advance metrics",
+          "maxLength": 450000
+        },
+        "letterSpacing": {
+          "type": "number",
+          "description": "Tracking adjustment in units (-100 to 200)"
+        },
+        "slantDeg": {
+          "type": "number",
+          "description": "Global italic slant in degrees (-20 to 20)"
+        },
+        "strokeWeight": {
+          "type": "number",
+          "description": "Stroke boldness scale (0.5 to 2.0)"
+        },
+        "baselineOffset": {
+          "type": "number",
+          "description": "Vertical baseline offset in font units (-200 to 200)"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when created"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when updated"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "sourceType",
+        "glyphCount",
+        "glyphsJson",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CalibrationProfile": {
+      "title": "Printer Alignment Calibration Profile",
+      "description": "Physical printer and ruled paper alignment calibration profile in millimeters.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the profile owner",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Calibration profile label",
+          "maxLength": 80
+        },
+        "printerModel": {
+          "type": "string",
+          "description": "Optional printer model name",
+          "maxLength": 80
+        },
+        "paperPreset": {
+          "type": "string",
+          "description": "Paper preset identifier",
+          "maxLength": 40
+        },
+        "paperWidthMm": {
+          "type": "number",
+          "description": "Physical paper width in millimeters"
+        },
+        "paperHeightMm": {
+          "type": "number",
+          "description": "Physical paper height in millimeters"
+        },
+        "lineSpacingMm": {
+          "type": "number",
+          "description": "Physical distance between ruled baselines in millimeters"
+        },
+        "marginTopMm": {
+          "type": "number",
+          "description": "Distance from top paper edge to Line 1 in millimeters"
+        },
+        "marginBottomMm": {
+          "type": "number",
+          "description": "Bottom printable margin in millimeters"
+        },
+        "marginLeftMm": {
+          "type": "number",
+          "description": "Left margin line position in millimeters"
+        },
+        "marginRightMm": {
+          "type": "number",
+          "description": "Right printable margin in millimeters"
+        },
+        "offsetXMm": {
+          "type": "number",
+          "description": "Horizontal printer feed compensation in millimeters"
+        },
+        "offsetYMm": {
+          "type": "number",
+          "description": "Vertical printer feed compensation in millimeters"
+        },
+        "baselineShiftMm": {
+          "type": "number",
+          "description": "Fine baseline height relative to printed blue line in millimeters"
+        },
+        "scaleX": {
+          "type": "number",
+          "description": "Horizontal scale factor percentage (90-110)"
+        },
+        "scaleY": {
+          "type": "number",
+          "description": "Vertical roller-feed scale compensation percentage (90-110)"
+        },
+        "rotationDeg": {
+          "type": "number",
+          "description": "Paper feed skew correction in degrees (-5 to 5)"
+        },
+        "isDefault": {
+          "type": "boolean",
+          "description": "Whether this profile is the user default"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when created"
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when updated"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "paperPreset",
+        "paperWidthMm",
+        "paperHeightMm",
+        "lineSpacingMm",
+        "marginTopMm",
+        "marginBottomMm",
+        "marginLeftMm",
+        "marginRightMm",
+        "offsetXMm",
+        "offsetYMm",
+        "baselineShiftMm",
+        "scaleX",
+        "scaleY",
+        "rotationDeg",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ParsedScan": {
+      "title": "Parsed Note Scan",
+      "description": "A scanned and parsed document or lecture note saved from the Parsing Scanner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the scan owner",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of scanned document",
+          "maxLength": 140
+        },
+        "mode": {
+          "type": "string",
+          "description": "Parsing format mode: verbatim, lecture, summary, or qa",
+          "maxLength": 20
+        },
+        "rawText": {
+          "type": "string",
+          "description": "Raw OCR or uploaded source text",
+          "maxLength": 25000
+        },
+        "parsedText": {
+          "type": "string",
+          "description": "Structured note text ready for handwritten layout",
+          "maxLength": 25000
+        },
+        "wordCount": {
+          "type": "number",
+          "description": "Word count of parsed note"
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Unix epoch milliseconds when created"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "mode",
+        "rawText",
+        "parsedText",
+        "wordCount",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/notes/{noteId}": {
+      "schema": "Note",
+      "description": "User handwritten notes and paper formatting configurations"
+    },
+    "/fonts/{fontId}": {
+      "schema": "HandwritingFont",
+      "description": "User custom-generated handwriting fonts"
+    },
+    "/calibrations/{calibrationId}": {
+      "schema": "CalibrationProfile",
+      "description": "User physical printer and ruled paper calibration profiles"
+    },
+    "/scans/{scanId}": {
+      "schema": "ParsedScan",
+      "description": "Parsed lecture notes and scanned handouts history"
+    }
+  }
+}

@@ -1,0 +1,910 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Printer,
+  Upload,
+  Download,
+  Save,
+  Trash2,
+  PenTool,
+  Wand2,
+  Eraser,
+  CheckCircle2,
+  FileImage,
+  RotateCcw
+} from 'lucide-react';
+import {
+  TEMPLATE_CHARS,
+  extractGlyphsFromTemplateImage,
+  segmentHandwrittenNoteImage,
+  extractCustomCropFromImage,
+  strokesToGlyphData,
+  registerCustomFontFace,
+  downloadCompiledFont,
+  glyphContoursToSvgPath,
+  generateSampleFilledTemplateDataUrl
+} from '../lib/fontEngine.js';
+import { printGlyphTemplate } from '../lib/printEngine.js';
+
+export function FontStudio({
+  initialCaptureMode = 'template',
+  savedFonts,
+  onSaveFont,
+  onDeleteFont,
+  onUseFontInNotes,
+  savingFont,
+  onNotify
+}) {
+  const [captureMode, setCaptureMode] = useState(initialCaptureMode || 'template'); // 'template' | 'notes' | 'draw'
+  useEffect(() => {
+    if (initialCaptureMode) setCaptureMode(initialCaptureMode);
+  }, [initialCaptureMode]);
+  const [fontId, setFontId] = useState(null);
+  const [fontName, setFontName] = useState('My Sulat Handwriting');
+  const [glyphs, setGlyphs] = useState({});
+  const [selectedChar, setSelectedChar] = useState('A');
+
+  // Global font tuning metrics
+  const [letterSpacing, setLetterSpacing] = useState(0);
+  const [slantDeg, setSlantDeg] = useState(0);
+  const [strokeWeight, setStrokeWeight] = useState(1.0);
+  const [baselineOffset, setBaselineOffset] = useState(0);
+  const [threshold, setThreshold] = useState(154);
+
+  // Uploaded image state for Template or Past Notes
+  const [uploadedUrl, setUploadedUrl] = useState(null);
+  const [uploadedImg, setUploadedImg] = useState(null);
+  const [segments, setSegments] = useState([]);
+  const [activeSegmentId, setActiveSegmentId] = useState(null);
+
+  // Interactive manual crop on past notes image
+  const [cropStart, setCropStart] = useState(null);
+  const [cropRect, setCropRect] = useState(null);
+  const noteImgRef = useRef(null);
+
+  // Interactive Glyph Draw Pad
+  const drawCanvasRef = useRef(null);
+  const [strokes, setStrokes] = useState([]);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [penSize, setPenSize] = useState(11);
+
+  // Live compiled preview FontFace
+  const [previewFamily, setPreviewFamily] = useState(null);
+  const [previewSentence, setPreviewSentence] = useState(
+    'The quick brown fox jumps over the lazy dog. 1234567890'
+  );
+  const [processing, setProcessing] = useState(false);
+
+  const capturedCount = Object.keys(glyphs).length;
+
+  // Recompile live preview font whenever glyphs or tuning metrics change
+  useEffect(() => {
+    if (capturedCount === 0) {
+      setPreviewFamily(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const { cssFamily } = await registerCustomFontFace('studio_live_preview', {
+          name: fontName,
+          glyphs,
+          letterSpacing,
+          slantDeg,
+          strokeWeight,
+          baselineOffset
+        });
+        if (!cancelled) setPreviewFamily(cssFamily);
+      } catch (err) {
+        console.error('Live font compile error:', err);
+      }
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [glyphs, fontName, letterSpacing, slantDeg, strokeWeight, baselineOffset, capturedCount]);
+
+  // Draw pad canvas repaint
+  useEffect(() => {
+    const canvas = drawCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const size = canvas.width;
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle typography guidelines (cap, x-height, baseline)
+    ctx.strokeStyle = '#DCEAF5';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    [0.2, 0.45].forEach((frac) => {
+      ctx.beginPath();
+      ctx.moveTo(10, size * frac);
+      ctx.lineTo(size - 10, size * frac);
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#8CAFD0';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(10, size * 0.75);
+    ctx.lineTo(size - 10, size * 0.75);
+    ctx.stroke();
+
+    // Ghost guide letter
+    ctx.fillStyle = 'rgba(196, 191, 175, 0.28)';
+    ctx.font = '112px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(selectedChar, size / 2, size * 0.75);
+
+    // User strokes
+    ctx.strokeStyle = '#1E1E1E';
+    ctx.fillStyle = '#1E1E1E';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = penSize;
+
+    for (const stroke of strokes) {
+      if (!stroke.length) continue;
+      if (stroke.length === 1) {
+        ctx.beginPath();
+        ctx.arc(stroke[0][0], stroke[0][1], penSize * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(stroke[0][0], stroke[0][1]);
+        for (let i = 1; i < stroke.length; i++) {
+          ctx.lineTo(stroke[i][0], stroke[i][1]);
+        }
+        ctx.stroke();
+      }
+    }
+  }, [strokes, selectedChar, penSize, captureMode]);
+
+  const handleLoadImageFile = (file) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result;
+      loadImageFromUrl(dataUrl);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const loadImageFromUrl = (dataUrl, modeOverride = null) => {
+    const mode = modeOverride || captureMode;
+    setProcessing(true);
+    setUploadedUrl(dataUrl);
+    const img = new Image();
+    img.onload = () => {
+      setUploadedImg(img);
+      try {
+        if (mode === 'template') {
+          const result = extractGlyphsFromTemplateImage(img, { threshold });
+          setGlyphs((prev) => ({ ...prev, ...result.glyphs }));
+          onNotify(
+            `Extracted ${result.capturedCount} handwritten glyphs from template! Review or refine any letter below.`
+          );
+        } else if (mode === 'notes') {
+          const segs = segmentHandwrittenNoteImage(img, { threshold });
+          setSegments(segs);
+          onNotify(
+            `Detected ${segs.length} ink letter segments from your handwritten note. Tap any segment or drag a box to assign it to a letter.`
+          );
+        }
+      } catch (err) {
+        onNotify(`Could not process image: ${err.message}`, true);
+      } finally {
+        setProcessing(false);
+      }
+    };
+    img.onerror = () => {
+      setProcessing(false);
+      onNotify('Unable to read image file.', true);
+    };
+    img.src = dataUrl;
+  };
+
+  const handleReprocessImage = () => {
+    if (!uploadedImg) return;
+    setProcessing(true);
+    try {
+      if (captureMode === 'template') {
+        const result = extractGlyphsFromTemplateImage(uploadedImg, { threshold });
+        setGlyphs(result.glyphs);
+        onNotify(`Re-extracted ${result.capturedCount} glyphs at threshold ${threshold}.`);
+      } else if (captureMode === 'notes') {
+        const segs = segmentHandwrittenNoteImage(uploadedImg, { threshold });
+        setSegments(segs);
+        onNotify(`Re-segmented ${segs.length} letter candidates at threshold ${threshold}.`);
+      }
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleLoadDemoTemplate = () => {
+    setCaptureMode('template');
+    const sampleUrl = generateSampleFilledTemplateDataUrl('kalam');
+    loadImageFromUrl(sampleUrl, 'template');
+  };
+
+  // Draw pad pointer handlers
+  const getCanvasPos = (e) => {
+    const rect = drawCanvasRef.current.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return [
+      ((clientX - rect.left) / rect.width) * drawCanvasRef.current.width,
+      ((clientY - rect.top) / rect.height) * drawCanvasRef.current.height
+    ];
+  };
+
+  const handleDrawStart = (e) => {
+    e.preventDefault();
+    const pos = getCanvasPos(e);
+    setIsDrawing(true);
+    setStrokes((prev) => [...prev, [pos]]);
+  };
+
+  const handleDrawMove = (e) => {
+    if (!isDrawing) return;
+    e.preventDefault();
+    const pos = getCanvasPos(e);
+    setStrokes((prev) => {
+      const next = [...prev];
+      const last = next[next.length - 1];
+      if (last) next[next.length - 1] = [...last, pos];
+      return next;
+    });
+  };
+
+  const handleDrawEnd = () => {
+    if (!isDrawing) return;
+    setIsDrawing(false);
+  };
+
+  const handleApplyDrawnGlyph = () => {
+    if (strokes.length === 0) {
+      onNotify('Draw the letter on the pad first.', true);
+      return;
+    }
+    const glyphData = strokesToGlyphData(strokes, 220, penSize, 0.75);
+    if (!glyphData) {
+      onNotify('Stroke was too faint — try drawing slightly larger.', true);
+      return;
+    }
+    setGlyphs((prev) => ({ ...prev, [selectedChar]: glyphData }));
+    setStrokes([]);
+
+    // Advance automatically to next character for fast authoring
+    const idx = TEMPLATE_CHARS.indexOf(selectedChar);
+    if (idx >= 0 && idx < TEMPLATE_CHARS.length - 1) {
+      setSelectedChar(TEMPLATE_CHARS[idx + 1]);
+    }
+    onNotify(`Saved drawn glyph for "${selectedChar}".`);
+  };
+
+  // Past-Notes Manual Crop Picker
+  const handleCropDown = (e) => {
+    if (!noteImgRef.current) return;
+    const rect = noteImgRef.current.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width;
+    const y = (e.clientY - rect.top) / rect.height;
+    setCropStart({ x, y });
+    setCropRect({ x, y, w: 0, h: 0 });
+  };
+
+  const handleCropMove = (e) => {
+    if (!cropStart || !noteImgRef.current) return;
+    const rect = noteImgRef.current.getBoundingClientRect();
+    const cx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const cy = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    setCropRect({
+      x: Math.min(cropStart.x, cx),
+      y: Math.min(cropStart.y, cy),
+      w: Math.abs(cx - cropStart.x),
+      h: Math.abs(cy - cropStart.y)
+    });
+  };
+
+  const handleCropUp = () => {
+    if (!cropStart || !cropRect || !uploadedImg) {
+      setCropStart(null);
+      return;
+    }
+    setCropStart(null);
+    if (cropRect.w < 0.012 || cropRect.h < 0.012) {
+      setCropRect(null);
+      return;
+    }
+    const extracted = extractCustomCropFromImage(uploadedImg, cropRect, threshold);
+    if (extracted) {
+      setGlyphs((prev) => ({ ...prev, [selectedChar]: extracted }));
+      onNotify(`Captured "${selectedChar}" directly from your handwritten note!`);
+      const idx = TEMPLATE_CHARS.indexOf(selectedChar);
+      if (idx >= 0 && idx < TEMPLATE_CHARS.length - 1) {
+        setSelectedChar(TEMPLATE_CHARS[idx + 1]);
+      }
+    } else {
+      onNotify('No dark ink found inside that selection. Try adjusting ink threshold.', true);
+    }
+    setCropRect(null);
+  };
+
+  const handleAssignSegment = (seg) => {
+    setActiveSegmentId(seg.id);
+    setGlyphs((prev) => ({ ...prev, [selectedChar]: seg.glyphData }));
+    onNotify(`Assigned extracted stroke to "${selectedChar}".`);
+    const idx = TEMPLATE_CHARS.indexOf(selectedChar);
+    if (idx >= 0 && idx < TEMPLATE_CHARS.length - 1) {
+      setSelectedChar(TEMPLATE_CHARS[idx + 1]);
+    }
+  };
+
+  const handleSelectSavedFont = (f) => {
+    try {
+      const parsedGlyphs = typeof f.glyphsJson === 'string' ? JSON.parse(f.glyphsJson) : {};
+      setFontId(f.id);
+      setFontName(f.name);
+      setGlyphs(parsedGlyphs);
+      setLetterSpacing(f.letterSpacing ?? 0);
+      setSlantDeg(f.slantDeg ?? 0);
+      setStrokeWeight(f.strokeWeight ?? 1.0);
+      setBaselineOffset(f.baselineOffset ?? 0);
+      onNotify(`Loaded "${f.name}" into Font Studio.`);
+    } catch {
+      onNotify('Could not load saved font glyphs.', true);
+    }
+  };
+
+  const handleSaveCurrentFont = async () => {
+    if (capturedCount === 0) {
+      onNotify('Capture or draw at least one letter before saving your font.', true);
+      return;
+    }
+    const saved = await onSaveFont({
+      id: fontId,
+      name: fontName.trim() || 'My Sulat Handwriting',
+      sourceType: captureMode === 'draw' ? 'drawn' : captureMode,
+      glyphCount: capturedCount,
+      glyphs,
+      letterSpacing,
+      slantDeg,
+      strokeWeight,
+      baselineOffset
+    });
+    if (saved?.id) {
+      setFontId(saved.id);
+    }
+  };
+
+  const handleDownloadTtf = () => {
+    if (capturedCount === 0) {
+      onNotify('Capture or draw characters first to compile a .ttf font file.', true);
+      return;
+    }
+    downloadCompiledFont({
+      name: fontName,
+      glyphs,
+      letterSpacing,
+      slantDeg,
+      strokeWeight,
+      baselineOffset
+    });
+    onNotify(`Downloaded ${fontName.replace(/\s+/g, '_')}.ttf!`);
+  };
+
+  return (
+    <div>
+      <div className="workspace-header">
+        <div>
+          <h1 className="workspace-title">Handwriting Font Studio</h1>
+          <p className="workspace-subtitle">
+            Print a glyph template, upload your past handwritten notes, or sketch letters directly — Sulat traces your ink into a real installable <code>.ttf</code> font.
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            id="btn-print-template"
+            type="button"
+            className="btn"
+            onClick={printGlyphTemplate}
+          >
+            <Printer size={15} /> Print Glyph Template
+          </button>
+          <button
+            id="btn-download-ttf"
+            type="button"
+            className="btn"
+            disabled={capturedCount === 0}
+            onClick={handleDownloadTtf}
+          >
+            <Download size={15} /> Export .TTF
+          </button>
+          <button
+            id="btn-save-font"
+            type="button"
+            className="btn btn-stamp"
+            disabled={savingFont || capturedCount === 0}
+            onClick={handleSaveCurrentFont}
+          >
+            <Save size={15} /> {savingFont ? 'Saving…' : fontId ? 'Update Font' : 'Save Custom Font'}
+          </button>
+        </div>
+      </div>
+
+      <div className="font-studio-layout">
+        {/* Left Capture & Tuning Column */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Saved Custom Fonts */}
+          <div className="folio-card">
+            <div className="folio-section">
+              <div className="section-label">
+                <span>My Handwriting Fonts ({savedFonts.length})</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() => {
+                    setFontId(null);
+                    setFontName('My Sulat Handwriting');
+                    setGlyphs({});
+                  }}
+                >
+                  New Font
+                </button>
+              </div>
+              {savedFonts.length === 0 ? (
+                <p className="helper-note" style={{ margin: 0 }}>
+                  No custom fonts saved yet. Try <strong>Load Sample Filled Template</strong> below to see the vector font compiler in action immediately.
+                </p>
+              ) : (
+                <div className="saved-list">
+                  {savedFonts.map((f) => (
+                    <div
+                      key={f.id}
+                      className={`saved-item ${fontId === f.id ? 'active' : ''}`}
+                      onClick={() => handleSelectSavedFont(f)}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div className="saved-item-title">{f.name}</div>
+                        <div className="saved-item-meta">
+                          {f.glyphCount} glyphs • {f.sourceType}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-ink"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUseFontInNotes(f.id);
+                          }}
+                        >
+                          Use
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteFont(f.id);
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Source Capture Mode */}
+          <div className="folio-card">
+            <div className="folio-section">
+              <div className="section-label">
+                <span>1. Capture Handwriting Source</span>
+                <span className="mono-val">{capturedCount} / {TEMPLATE_CHARS.length} glyphs</span>
+              </div>
+
+              <div className="field" style={{ marginBottom: 12 }}>
+                <label htmlFor="font-name-input">Font Name</label>
+                <input
+                  id="font-name-input"
+                  className="input"
+                  value={fontName}
+                  maxLength={80}
+                  onChange={(e) => setFontName(e.target.value)}
+                />
+              </div>
+
+              <div className="segmented" style={{ width: '100%', marginBottom: 12 }}>
+                <button
+                  type="button"
+                  style={{ flex: 1 }}
+                  className={captureMode === 'template' ? 'active' : ''}
+                  onClick={() => setCaptureMode('template')}
+                >
+                  Filled Template
+                </button>
+                <button
+                  type="button"
+                  style={{ flex: 1 }}
+                  className={captureMode === 'notes' ? 'active' : ''}
+                  onClick={() => setCaptureMode('notes')}
+                >
+                  Past Notes
+                </button>
+                <button
+                  type="button"
+                  style={{ flex: 1 }}
+                  className={captureMode === 'draw' ? 'active' : ''}
+                  onClick={() => setCaptureMode('draw')}
+                >
+                  Draw Pad
+                </button>
+              </div>
+
+              {captureMode === 'template' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <p className="helper-note" style={{ margin: 0 }}>
+                    Print the Sulat Glyph Template, write each letter in dark ink, then upload a scan or crisp overhead photo. Corner fiducial markers align every cell automatically.
+                  </p>
+                  <label className="upload-dropzone" htmlFor="template-file-input">
+                    <Upload size={22} color="var(--ink)" />
+                    <div style={{ fontWeight: 600, fontSize: '0.88rem', marginTop: 6, color: 'var(--ink)' }}>
+                      {processing ? 'Tracing handwritten ink…' : 'Upload Filled Template Scan / Photo'}
+                    </div>
+                    <div className="helper-note">PNG, JPG, or WEBP • Auto-strips blue guide boxes</div>
+                    <input
+                      id="template-file-input"
+                      type="file"
+                      accept="image/*"
+                      style={{ display: 'none' }}
+                      onChange={(e) => handleLoadImageFile(e.target.files?.[0])}
+                    />
+                  </label>
+                  <button
+                    id="btn-demo-template"
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={handleLoadDemoTemplate}
+                  >
+                    <Wand2 size={14} /> Try with Sample Filled Template Sheet
+                  </button>
+                </div>
+              )}
+
+              {captureMode === 'notes' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <p className="helper-note" style={{ margin: 0 }}>
+                    Upload a photo of your existing yellow pad or notebook notes. Sulat strips ruled lines, segments ink strokes, and lets you drag-crop any letter directly into your font.
+                  </p>
+                  <label className="upload-dropzone" htmlFor="past-notes-file-input">
+                    <FileImage size={22} color="var(--ink)" />
+                    <div style={{ fontWeight: 600, fontSize: '0.88rem', marginTop: 6, color: 'var(--ink)' }}>
+                      {processing ? 'Segmenting handwritten strokes…' : 'Upload Photo of Past Handwritten Notes'}
+                    </div>
+                    <div className="helper-note">Removes yellow pad tint &amp; blue ruling lines</div>
+                    <input
+                      id="past-notes-file-input"
+                      type="file"
+                      accept="image/*"
+                      style={{ display: 'none' }}
+                      onChange={(e) => handleLoadImageFile(e.target.files?.[0])}
+                    />
+                  </label>
+                </div>
+              )}
+
+              {captureMode === 'draw' && (
+                <div className="draw-pad-wrap">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                    <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--ink)' }}>
+                      Drawing glyph: <strong style={{ color: 'var(--stamp)', fontSize: '1.05rem' }}>"{selectedChar}"</strong>
+                    </span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        onClick={() => setStrokes((s) => s.slice(0, -1))}
+                      >
+                        <RotateCcw size={12} /> Undo
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        onClick={() => setStrokes([])}
+                      >
+                        <Eraser size={12} /> Clear
+                      </button>
+                    </div>
+                  </div>
+                  <canvas
+                    ref={drawCanvasRef}
+                    width={220}
+                    height={220}
+                    className="draw-canvas"
+                    onMouseDown={handleDrawStart}
+                    onMouseMove={handleDrawMove}
+                    onMouseUp={handleDrawEnd}
+                    onMouseLeave={handleDrawEnd}
+                    onTouchStart={handleDrawStart}
+                    onTouchMove={handleDrawMove}
+                    onTouchEnd={handleDrawEnd}
+                  />
+                  <div className="slider-row" style={{ width: '100%' }}>
+                    <div className="slider-head">
+                      <span>Pen Nib Thickness</span>
+                      <span className="mono-val">{penSize}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={5}
+                      max={20}
+                      value={penSize}
+                      onChange={(e) => setPenSize(Number(e.target.value))}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ink"
+                    style={{ width: '100%' }}
+                    onClick={handleApplyDrawnGlyph}
+                  >
+                    <PenTool size={14} /> Save "{selectedChar}" &amp; Next Letter
+                  </button>
+                </div>
+              )}
+
+              {(captureMode === 'template' || captureMode === 'notes') && uploadedUrl && (
+                <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--linen-soft)' }}>
+                  <div className="slider-row">
+                    <div className="slider-head">
+                      <span>Ink Extraction Threshold</span>
+                      <span className="mono-val">{threshold}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={85}
+                      max={215}
+                      value={threshold}
+                      onChange={(e) => setThreshold(Number(e.target.value))}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ width: '100%' }}
+                    onClick={handleReprocessImage}
+                  >
+                    Re-Scan Ink with Threshold {threshold}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Font Metric Fine-Tuning */}
+            <div className="folio-section">
+              <div className="section-label">
+                <span>2. Font Metric Tuning</span>
+              </div>
+
+              <div className="slider-row">
+                <div className="slider-head">
+                  <span>Letter Spacing (Tracking)</span>
+                  <span className="mono-val">{letterSpacing} u</span>
+                </div>
+                <input
+                  type="range"
+                  min={-80}
+                  max={140}
+                  step={5}
+                  value={letterSpacing}
+                  onChange={(e) => setLetterSpacing(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="slider-row">
+                <div className="slider-head">
+                  <span>Natural Handwriting Slant</span>
+                  <span className="mono-val">{slantDeg}°</span>
+                </div>
+                <input
+                  type="range"
+                  min={-15}
+                  max={18}
+                  step={1}
+                  value={slantDeg}
+                  onChange={(e) => setSlantDeg(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="slider-row">
+                <div className="slider-head">
+                  <span>Glyph Scale / Weight</span>
+                  <span className="mono-val">{Math.round(strokeWeight * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.75}
+                  max={1.35}
+                  step={0.05}
+                  value={strokeWeight}
+                  onChange={(e) => setStrokeWeight(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="slider-row">
+                <div className="slider-head">
+                  <span>Baseline Elevation</span>
+                  <span className="mono-val">{baselineOffset} u</span>
+                </div>
+                <input
+                  type="range"
+                  min={-120}
+                  max={120}
+                  step={10}
+                  value={baselineOffset}
+                  onChange={(e) => setBaselineOffset(Number(e.target.value))}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Live Preview, Past-Note Picker & Character Set Grid */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* Live Compiled Font Preview */}
+          <div className="folio-card">
+            <div className="folio-section">
+              <div className="section-label">
+                <span>Live Compiled Font Preview</span>
+                {capturedCount > 0 && (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--success)', textTransform: 'none', letterSpacing: 0 }}>
+                    <CheckCircle2 size={13} /> TrueType (.ttf) ready
+                  </span>
+                )}
+              </div>
+
+              <input
+                className="input"
+                style={{ marginBottom: 10 }}
+                value={previewSentence}
+                onChange={(e) => setPreviewSentence(e.target.value)}
+                placeholder="Type any sentence to test your handwriting font…"
+              />
+
+              <div
+                className="font-preview-box"
+                style={{
+                  fontFamily: previewFamily
+                    ? `'${previewFamily}', 'Kalam', cursive`
+                    : "'Kalam', cursive"
+                }}
+              >
+                {capturedCount === 0
+                  ? 'Upload a filled template, past handwritten note, or sketch letters on the Draw Pad to see your custom font render here in real time.'
+                  : previewSentence}
+              </div>
+            </div>
+          </div>
+
+          {/* Interactive Past Notes Crop & Segment Extractor */}
+          {captureMode === 'notes' && uploadedUrl && (
+            <div className="folio-card">
+              <div className="folio-section">
+                <div className="section-label">
+                  <span>Assign Letters from Your Past Note</span>
+                  <span style={{ color: 'var(--stamp)', textTransform: 'none', letterSpacing: 0 }}>
+                    Target character: <strong>"{selectedChar}"</strong>
+                  </span>
+                </div>
+                <p className="helper-note" style={{ marginTop: 0, marginBottom: 10 }}>
+                  Drag a rectangle around any letter on your photo OR click an auto-detected stroke below to assign it to <strong>"{selectedChar}"</strong>.
+                </p>
+
+                <div
+                  className="crop-stage"
+                  onMouseDown={handleCropDown}
+                  onMouseMove={handleCropMove}
+                  onMouseUp={handleCropUp}
+                >
+                  <img ref={noteImgRef} src={uploadedUrl} alt="Uploaded handwritten notes" draggable={false} />
+                  {cropRect && (
+                    <div
+                      className="crop-rect"
+                      style={{
+                        left: `${cropRect.x * 100}%`,
+                        top: `${cropRect.y * 100}%`,
+                        width: `${cropRect.w * 100}%`,
+                        height: `${cropRect.h * 100}%`
+                      }}
+                    />
+                  )}
+                </div>
+
+                {segments.length > 0 && (
+                  <div style={{ marginTop: 12 }}>
+                    <div className="helper-note" style={{ marginBottom: 6 }}>
+                      Auto-detected letter candidates ({segments.length}):
+                    </div>
+                    <div className="segment-strip">
+                      {segments.map((seg) => (
+                        <button
+                          key={seg.id}
+                          type="button"
+                          className={`segment-thumb ${activeSegmentId === seg.id ? 'active' : ''}`}
+                          onClick={() => handleAssignSegment(seg)}
+                          title={`Assign to "${selectedChar}"`}
+                        >
+                          <img src={seg.previewUrl} alt="Detected stroke" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 68-Character Glyph Matrix */}
+          <div className="folio-card">
+            <div className="folio-section">
+              <div className="section-label">
+                <span>Character Glyph Atlas ({capturedCount} / {TEMPLATE_CHARS.length} Captured)</span>
+                {glyphs[selectedChar] && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={() => {
+                      const next = { ...glyphs };
+                      delete next[selectedChar];
+                      setGlyphs(next);
+                    }}
+                  >
+                    Clear "{selectedChar}"
+                  </button>
+                )}
+              </div>
+
+              <div className="glyph-grid">
+                {TEMPLATE_CHARS.map((ch) => {
+                  const data = glyphs[ch];
+                  const svgPath = data ? glyphContoursToSvgPath(data) : '';
+                  return (
+                    <button
+                      key={ch}
+                      type="button"
+                      className={`glyph-cell ${selectedChar === ch ? 'selected' : ''} ${data ? 'captured' : ''}`}
+                      onClick={() => {
+                        setSelectedChar(ch);
+                        setStrokes([]);
+                      }}
+                    >
+                      <span className="glyph-char-label">{ch}</span>
+                      <div className="glyph-svg-box">
+                        {data && svgPath ? (
+                          <svg viewBox="-60 -40 1000 1040" width="42" height="42">
+                            <path d={svgPath} fill="#1E1E1E" fillRule="evenodd" />
+                          </svg>
+                        ) : (
+                          <span className="glyph-empty-dot">{ch}</span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

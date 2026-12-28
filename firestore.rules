@@ -1,0 +1,225 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection notes (ID: auto-generated) -> ownerId: string (required, immutable, <= 128), title: string (required, 1..140), subject: string (<= 80), studentName: string (<= 80), section: string (<= 60), noteDate: string (<= 40), showHeader: bool, content: string (<= 25000), fontId: string (1..80), calibrationId: string (<= 80), paperPreset: enum, inkColor: hex string, fontSizePt: number (8..36), jitter/slantVariance/pressureVariance: number (0..100), wordSpacing: number (50..200), createdAt: number (immutable, > 0), updatedAt: number (>= createdAt)
+// - Collection fonts (ID: auto-generated) -> ownerId: string (required, immutable, <= 128), name: string (1..80), sourceType: enum (template|notes|drawn), glyphCount: number (0..120), glyphsJson: string (1..450000), letterSpacing: number (-100..200), slantDeg: number (-20..20), strokeWeight: number (0.5..2.0), baselineOffset: number (-200..200), createdAt: number (immutable, > 0), updatedAt: number (>= createdAt)
+// - Collection calibrations (ID: auto-generated) -> ownerId: string (required, immutable, <= 128), name: string (1..80), printerModel: string (<= 80), paperPreset: enum, paperWidthMm: number (50..350), paperHeightMm: number (50..450), lineSpacingMm: number (4..20), marginTopMm/marginBottomMm/marginLeftMm/marginRightMm: number (0..100), offsetXMm/offsetYMm: number (-30..30), baselineShiftMm: number (-5..5), scaleX/scaleY: number (90..110), rotationDeg: number (-5..5), isDefault: bool, createdAt: number (immutable, > 0), updatedAt: number (>= createdAt)
+// - Collection scans (ID: auto-generated) -> ownerId: string (required, immutable, <= 128), title: string (1..140), mode: enum (verbatim|lecture|summary|qa), rawText: string (<= 25000), parsedText: string (1..25000), wordCount: number (0..10000), createdAt: number (immutable, > 0)
+//
+// Access Matrix:
+// - notes: get/list/delete: owner (resource.data.ownerId == request.auth.uid); create: authenticated owner with valid schema; update: owner with valid schema and immutable ownerId/createdAt
+// - fonts: get/list/delete: owner (resource.data.ownerId == request.auth.uid); create: authenticated owner with valid schema; update: owner with valid schema and immutable ownerId/createdAt
+// - calibrations: get/list/delete: owner (resource.data.ownerId == request.auth.uid); create: authenticated owner with valid schema; update: owner with valid schema and immutable ownerId/createdAt
+// - scans: get/list/delete: owner (resource.data.ownerId == request.auth.uid); create: authenticated owner with valid schema; update: denied (immutable scan snapshots)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidPaperPreset(preset) {
+      return preset is string && preset in [
+        'yellow_legal',
+        'yellow_letter',
+        'intermediate',
+        'crosswise',
+        'lengthwise',
+        'a4_ruled',
+        'bond_letter'
+      ];
+    }
+
+    function isValidNote(data) {
+      let allowedKeys = [
+        'ownerId',
+        'title',
+        'subject',
+        'studentName',
+        'section',
+        'noteDate',
+        'showHeader',
+        'content',
+        'fontId',
+        'calibrationId',
+        'paperPreset',
+        'inkColor',
+        'fontSizePt',
+        'jitter',
+        'slantVariance',
+        'pressureVariance',
+        'wordSpacing',
+        'createdAt',
+        'updatedAt'
+      ];
+      return data.keys().hasAll(allowedKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 140
+        && data.subject is string && data.subject.size() <= 80
+        && data.studentName is string && data.studentName.size() <= 80
+        && data.section is string && data.section.size() <= 60
+        && data.noteDate is string && data.noteDate.size() <= 40
+        && data.showHeader is bool
+        && data.content is string && data.content.size() <= 25000
+        && data.fontId is string && data.fontId.size() > 0 && data.fontId.size() <= 80
+        && data.calibrationId is string && data.calibrationId.size() <= 80
+        && isValidPaperPreset(data.paperPreset)
+        && data.inkColor is string && data.inkColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.fontSizePt is number && data.fontSizePt >= 8 && data.fontSizePt <= 36
+        && data.jitter is number && data.jitter >= 0 && data.jitter <= 100
+        && data.slantVariance is number && data.slantVariance >= 0 && data.slantVariance <= 100
+        && data.pressureVariance is number && data.pressureVariance >= 0 && data.pressureVariance <= 100
+        && data.wordSpacing is number && data.wordSpacing >= 50 && data.wordSpacing <= 200
+        && data.createdAt is number && data.createdAt > 0
+        && data.updatedAt is number && data.updatedAt >= data.createdAt;
+    }
+
+    function isValidFont(data) {
+      let allowedKeys = [
+        'ownerId',
+        'name',
+        'sourceType',
+        'glyphCount',
+        'glyphsJson',
+        'letterSpacing',
+        'slantDeg',
+        'strokeWeight',
+        'baselineOffset',
+        'createdAt',
+        'updatedAt'
+      ];
+      return data.keys().hasAll(allowedKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
+        && data.sourceType is string && data.sourceType in ['template', 'notes', 'drawn']
+        && data.glyphCount is number && data.glyphCount >= 0 && data.glyphCount <= 120
+        && data.glyphsJson is string && data.glyphsJson.size() > 0 && data.glyphsJson.size() <= 450000
+        && data.letterSpacing is number && data.letterSpacing >= -100 && data.letterSpacing <= 200
+        && data.slantDeg is number && data.slantDeg >= -20 && data.slantDeg <= 20
+        && data.strokeWeight is number && data.strokeWeight >= 0.5 && data.strokeWeight <= 2.0
+        && data.baselineOffset is number && data.baselineOffset >= -200 && data.baselineOffset <= 200
+        && data.createdAt is number && data.createdAt > 0
+        && data.updatedAt is number && data.updatedAt >= data.createdAt;
+    }
+
+    function isValidCalibration(data) {
+      let allowedKeys = [
+        'ownerId',
+        'name',
+        'printerModel',
+        'paperPreset',
+        'paperWidthMm',
+        'paperHeightMm',
+        'lineSpacingMm',
+        'marginTopMm',
+        'marginBottomMm',
+        'marginLeftMm',
+        'marginRightMm',
+        'offsetXMm',
+        'offsetYMm',
+        'baselineShiftMm',
+        'scaleX',
+        'scaleY',
+        'rotationDeg',
+        'isDefault',
+        'createdAt',
+        'updatedAt'
+      ];
+      return data.keys().hasAll(allowedKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
+        && data.printerModel is string && data.printerModel.size() <= 80
+        && isValidPaperPreset(data.paperPreset)
+        && data.paperWidthMm is number && data.paperWidthMm >= 50 && data.paperWidthMm <= 350
+        && data.paperHeightMm is number && data.paperHeightMm >= 50 && data.paperHeightMm <= 450
+        && data.lineSpacingMm is number && data.lineSpacingMm >= 4 && data.lineSpacingMm <= 20
+        && data.marginTopMm is number && data.marginTopMm >= 0 && data.marginTopMm <= 100
+        && data.marginBottomMm is number && data.marginBottomMm >= 0 && data.marginBottomMm <= 100
+        && data.marginLeftMm is number && data.marginLeftMm >= 0 && data.marginLeftMm <= 100
+        && data.marginRightMm is number && data.marginRightMm >= 0 && data.marginRightMm <= 100
+        && data.offsetXMm is number && data.offsetXMm >= -30 && data.offsetXMm <= 30
+        && data.offsetYMm is number && data.offsetYMm >= -30 && data.offsetYMm <= 30
+        && data.baselineShiftMm is number && data.baselineShiftMm >= -5 && data.baselineShiftMm <= 5
+        && data.scaleX is number && data.scaleX >= 90 && data.scaleX <= 110
+        && data.scaleY is number && data.scaleY >= 90 && data.scaleY <= 110
+        && data.rotationDeg is number && data.rotationDeg >= -5 && data.rotationDeg <= 5
+        && data.isDefault is bool
+        && data.createdAt is number && data.createdAt > 0
+        && data.updatedAt is number && data.updatedAt >= data.createdAt;
+    }
+
+    function isValidScan(data) {
+      let allowedKeys = [
+        'ownerId',
+        'title',
+        'mode',
+        'rawText',
+        'parsedText',
+        'wordCount',
+        'createdAt'
+      ];
+      return data.keys().hasAll(allowedKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 140
+        && data.mode is string && data.mode in ['verbatim', 'lecture', 'summary', 'qa']
+        && data.rawText is string && data.rawText.size() <= 25000
+        && data.parsedText is string && data.parsedText.size() > 0 && data.parsedText.size() <= 25000
+        && data.wordCount is number && data.wordCount >= 0 && data.wordCount <= 10000
+        && data.createdAt is number && data.createdAt > 0;
+    }
+
+    match /notes/{noteId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidNote(request.resource.data);
+      allow update: if isDocOwner()
+        && isValidNote(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+    }
+
+    match /fonts/{fontId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidFont(request.resource.data);
+      allow update: if isDocOwner()
+        && isValidFont(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+    }
+
+    match /calibrations/{calibrationId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidCalibration(request.resource.data);
+      allow update: if isDocOwner()
+        && isValidCalibration(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+    }
+
+    match /scans/{scanId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidScan(request.resource.data);
+      allow update: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
