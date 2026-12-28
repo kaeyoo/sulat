@@ -4,13 +4,14 @@ import { OrganicText } from './OrganicText.jsx';
 import { sanitizePaperText } from '../lib/validation.js';
 
 /**
- * Lag-free 120fps Canva + iOS style interactive vector layer in exact millimeter coordinates.
- * - Keeps all live pointer drag/resize mutations inside local state and commits ONCE on pointerUp,
- *   eliminating parent React re-renders and JSON serialization lag during motion.
- * - Supports clean borderless Canva text boxes (width & font-size resizable + floating iOS pill bar),
- *   draggable & endpoint-resizable arrows, resizable boxes/circles, freehand pen, highlighter, and eraser.
+ * Lag-free rAF-batched Canva + iOS style interactive vector layer in exact millimeter coordinates.
+ * - Caches container bounding rect ONCE on pointerDown (zero layout reflow during pointerMove).
+ * - Batches visual moves/draws via requestAnimationFrame and commits ONCE on pointerUp.
+ * - Supports borderless Canva text boxes (width & corner font-scale handles + Copy/Delete pill),
+ *   touch-friendly tap-to-edit on already-selected text boxes, draggable & endpoint-resizable arrows,
+ *   normalized corner-resizable boxes/circles, freehand pen, highlighter, and eraser.
  */
-export function PaperCanvasLayer({
+export const PaperCanvasLayer = React.memo(function PaperCanvasLayer({
   pageIndex,
   tool, // 'text' | 'pen' | 'highlighter' | 'arrow' | 'rect' | 'ellipse' | 'callout' | 'eraser'
   strokeWidthMm = 0.65,
@@ -29,9 +30,12 @@ export function PaperCanvasLayer({
   const [selectedId, setSelectedId] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [draft, setDraft] = useState(null);
-  const interactionRef = useRef(null); // active drag/resize/endpoint/draw ref
+  const interactionRef = useRef(null);
+  const rafRef = useRef(null);
+  const pendingElementsRef = useRef(null);
+  const pendingDraftRef = useRef(null);
 
-  // Sync incoming elements when not actively dragging
+  // Sync incoming elements when not actively manipulating
   useEffect(() => {
     if (!interactionRef.current) {
       setLiveElements(elements);
@@ -47,13 +51,65 @@ export function PaperCanvasLayer({
     }
   }, [tool]);
 
-  const setLocal = (next) => {
+  // Deselect cleanly when clicking/tapping anywhere outside canvas items (works in Text mode too!)
+  useEffect(() => {
+    if (!selectedId) return undefined;
+    const onOutsidePointerDown = (e) => {
+      if (
+        e.target.closest?.('.canva-textbox') ||
+        e.target.closest?.('.ios-float-bar') ||
+        e.target.closest?.('[data-canvas-interactive="true"]')
+      ) {
+        return;
+      }
+      setSelectedId(null);
+      setEditingId(null);
+    };
+    document.addEventListener('pointerdown', onOutsidePointerDown, true);
+    return () => document.removeEventListener('pointerdown', onOutsidePointerDown, true);
+  }, [selectedId]);
+
+  // Cancel any queued animation frame on unmount
+  useEffect(() => {
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  const setLocalImmediate = (next) => {
     liveElementsRef.current = next;
     setLiveElements(next);
   };
 
+  const scheduleLocalFlush = (nextElements = null, nextDraft = null) => {
+    if (nextElements) {
+      liveElementsRef.current = nextElements;
+      pendingElementsRef.current = nextElements;
+    }
+    if (nextDraft !== null) {
+      pendingDraftRef.current = nextDraft;
+    }
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      if (pendingElementsRef.current) {
+        setLiveElements(pendingElementsRef.current);
+        pendingElementsRef.current = null;
+      }
+      if (pendingDraftRef.current !== null) {
+        setDraft(pendingDraftRef.current);
+        pendingDraftRef.current = null;
+      }
+    });
+  };
+
   const commit = (next) => {
-    setLocal(next);
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+      pendingElementsRef.current = null;
+    }
+    setLocalImmediate(next);
     onChangeElements(next);
   };
 
@@ -63,8 +119,7 @@ export function PaperCanvasLayer({
   const selectedEl = pageElements.find((el) => el.id === selectedId) || null;
   const isDrawingTool = tool !== 'text';
 
-  const getMmFromClient = (clientX, clientY) => {
-    const rect = containerRef.current.getBoundingClientRect();
+  const getMmFromRect = (rect, clientX, clientY) => {
     const xMm = Math.max(0, Math.min(paperWidthMm, (clientX - rect.left) / pxPerMm));
     const yMm = Math.max(0, Math.min(paperHeightMm, (clientY - rect.top) / pxPerMm));
     return [Number(xMm.toFixed(2)), Number(yMm.toFixed(2))];
@@ -83,9 +138,21 @@ export function PaperCanvasLayer({
     const copyId = `el_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const copy =
       src.type === 'callout'
-        ? { ...src, id: copyId, x: Math.min(paperWidthMm - 20, src.x + 6), y: Math.min(paperHeightMm - 10, src.y + 8) }
+        ? {
+            ...src,
+            id: copyId,
+            x: Math.min(paperWidthMm - 20, src.x + 6),
+            y: Math.min(paperHeightMm - 10, src.y + 8)
+          }
         : src.type === 'arrow' || src.type === 'rect' || src.type === 'ellipse'
-          ? { ...src, id: copyId, x1: src.x1 + 6, y1: src.y1 + 6, x2: src.x2 + 6, y2: src.y2 + 6 }
+          ? {
+              ...src,
+              id: copyId,
+              x1: src.x1 + 6,
+              y1: src.y1 + 6,
+              x2: src.x2 + 6,
+              y2: src.y2 + 6
+            }
           : { ...src, id: copyId };
     commit([...liveElementsRef.current, copy]);
     setSelectedId(copyId);
@@ -94,7 +161,7 @@ export function PaperCanvasLayer({
   const hitTestErase = (xMm, yMm) => {
     const tol = 4.5;
     const target = liveElementsRef.current.find((el) => {
-      if ((el.page ?? 0) !== pageIndex) return false;
+      if (el.type === 'style_meta' || (el.page ?? 0) !== pageIndex) return false;
       if (el.type === 'pen' || el.type === 'highlighter') {
         return (el.points || []).some(([px, py]) => Math.hypot(px - xMm, py - yMm) <= tol);
       }
@@ -114,26 +181,32 @@ export function PaperCanvasLayer({
     if (target) deleteById(target.id);
   };
 
-  // Start drag / resize / endpoint manipulation via Pointer Capture (zero lag, zero drop)
+  // Start drag / resize / endpoint manipulation with cached rect & rAF-throttled motion
   const beginManipulation = (e, config) => {
     e.stopPropagation();
     e.preventDefault();
-    const [startX, startY] = getMmFromClient(e.clientX, e.clientY);
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const [startX, startY] = getMmFromRect(rect, e.clientX, e.clientY);
+    const wasSelected = selectedId === config.id;
+
     interactionRef.current = {
       ...config,
+      rect,
       startX,
       startY,
-      moved: false
+      moved: false,
+      wasSelected
     };
     setSelectedId(config.id);
 
     const onMove = (ev) => {
       const act = interactionRef.current;
       if (!act) return;
-      const [cx, cy] = getMmFromClient(ev.clientX, ev.clientY);
+      const [cx, cy] = getMmFromRect(act.rect, ev.clientX, ev.clientY);
       const dx = cx - act.startX;
       const dy = cy - act.startY;
-      if (Math.hypot(dx, dy) > 0.25) act.moved = true;
+      if (Math.hypot(dx, dy) > 0.35) act.moved = true;
 
       const updated = liveElementsRef.current.map((el) => {
         if (el.id !== act.id) return el;
@@ -198,41 +271,66 @@ export function PaperCanvasLayer({
         return el;
       });
 
-      setLocal(updated);
+      scheduleLocalFlush(updated);
     };
 
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       const act = interactionRef.current;
       interactionRef.current = null;
       if (act?.moved) {
-        onChangeElements(liveElementsRef.current);
+        // Normalize rect/ellipse bounds so corner handles always match NW/NE/SW/SE cleanly
+        const normalized = liveElementsRef.current.map((el) => {
+          if (el.id === act.id && (el.type === 'rect' || el.type === 'ellipse')) {
+            return {
+              ...el,
+              x1: Math.min(el.x1, el.x2),
+              y1: Math.min(el.y1, el.y2),
+              x2: Math.max(el.x1, el.x2),
+              y2: Math.max(el.y1, el.y2)
+            };
+          }
+          return el;
+        });
+        commit(normalized);
+      } else if (act?.kind === 'move-callout' && act.wasSelected) {
+        // Touch-friendly: tapping an already-selected text box enters edit mode cleanly
+        setEditingId(act.id);
       }
     };
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   // Canvas background pointer handlers for creating new drawings / shapes / text boxes
   const handleCanvasPointerDown = (e) => {
     if (e.target.closest?.('.canva-textbox') || e.target.closest?.('.ios-float-bar')) return;
 
-    // Clicking empty paper deselects any active text box / shape
     if (selectedId) {
       setSelectedId(null);
       setEditingId(null);
     }
 
     if (!isDrawingTool) return;
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
     e.preventDefault();
     e.stopPropagation();
 
-    const [x, y] = getMmFromClient(e.clientX, e.clientY);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore if unsupported
+    }
+
+    const [x, y] = getMmFromRect(rect, e.clientX, e.clientY);
 
     if (tool === 'eraser') {
-      interactionRef.current = { kind: 'erasing' };
+      interactionRef.current = { kind: 'erasing', rect };
       hitTestErase(x, y);
       return;
     }
@@ -265,7 +363,7 @@ export function PaperCanvasLayer({
         widthMm: tool === 'highlighter' ? 4.2 : strokeWidthMm,
         points: [[x, y]]
       };
-      interactionRef.current = { kind: 'drawing', draft: newDraft };
+      interactionRef.current = { kind: 'drawing', rect, draft: newDraft };
       setDraft(newDraft);
       return;
     }
@@ -282,7 +380,7 @@ export function PaperCanvasLayer({
         x2: x,
         y2: y
       };
-      interactionRef.current = { kind: 'drawing', draft: newDraft };
+      interactionRef.current = { kind: 'drawing', rect, draft: newDraft };
       setDraft(newDraft);
     }
   };
@@ -291,7 +389,7 @@ export function PaperCanvasLayer({
     const act = interactionRef.current;
     if (!act || (act.kind !== 'drawing' && act.kind !== 'erasing')) return;
     e.preventDefault();
-    const [x, y] = getMmFromClient(e.clientX, e.clientY);
+    const [x, y] = getMmFromRect(act.rect, e.clientX, e.clientY);
 
     if (act.kind === 'erasing') {
       hitTestErase(x, y);
@@ -301,15 +399,15 @@ export function PaperCanvasLayer({
     const d = act.draft;
     if (d.type === 'pen' || d.type === 'highlighter') {
       const last = d.points[d.points.length - 1];
-      if (!last || Math.hypot(x - last[0], y - last[1]) >= 0.45) {
+      if (!last || Math.hypot(x - last[0], y - last[1]) >= 0.55) {
         const nextDraft = { ...d, points: [...d.points, [x, y]] };
         act.draft = nextDraft;
-        setDraft(nextDraft);
+        scheduleLocalFlush(null, nextDraft);
       }
     } else {
       const nextDraft = { ...d, x2: x, y2: y };
       act.draft = nextDraft;
-      setDraft(nextDraft);
+      scheduleLocalFlush(null, nextDraft);
     }
   };
 
@@ -317,12 +415,22 @@ export function PaperCanvasLayer({
     const act = interactionRef.current;
     if (!act || (act.kind !== 'drawing' && act.kind !== 'erasing')) return;
     interactionRef.current = null;
+    pendingDraftRef.current = null;
     if (act.kind === 'drawing' && act.draft) {
-      const d = act.draft;
+      let d = act.draft;
       const isTinyShape =
         (d.type === 'arrow' || d.type === 'rect' || d.type === 'ellipse') &&
         Math.hypot(d.x2 - d.x1, d.y2 - d.y1) < 2;
       if (!isTinyShape) {
+        if (d.type === 'rect' || d.type === 'ellipse') {
+          d = {
+            ...d,
+            x1: Math.min(d.x1, d.x2),
+            y1: Math.min(d.y1, d.y2),
+            x2: Math.max(d.x1, d.x2),
+            y2: Math.max(d.y1, d.y2)
+          };
+        }
         commit([...liveElementsRef.current, d]);
         if (d.type === 'arrow' || d.type === 'rect' || d.type === 'ellipse') {
           setSelectedId(d.id);
@@ -367,15 +475,17 @@ export function PaperCanvasLayer({
       const ax2 = el.x2 - headLen * Math.cos(angle + Math.PI / 6);
       const ay2 = el.y2 - headLen * Math.sin(angle + Math.PI / 6);
       return (
-        <g key={el.id}>
-          {/* Wide invisible hit target so arrow is effortless to click & drag */}
+        <g key={el.id} data-canvas-interactive="true">
           {!isDraft && (
             <path
               d={`M ${el.x1} ${el.y1} L ${el.x2} ${el.y2}`}
               fill="none"
               stroke="transparent"
-              strokeWidth={5.5}
-              style={{ pointerEvents: 'stroke', cursor: tool === 'eraser' ? 'not-allowed' : 'grab' }}
+              strokeWidth={6}
+              style={{
+                pointerEvents: 'stroke',
+                cursor: tool === 'eraser' ? 'not-allowed' : 'grab'
+              }}
               onPointerDown={(e) => {
                 if (tool === 'eraser') {
                   e.stopPropagation();
@@ -397,28 +507,31 @@ export function PaperCanvasLayer({
             <path d={`M ${el.x1} ${el.y1} L ${el.x2} ${el.y2}`} />
             <path d={`M ${ax1} ${ay1} L ${el.x2} ${el.y2} L ${ax2} ${ay2}`} />
           </g>
-          {/* Draggable Start & End Endpoint Handles when selected */}
           {isSel && (
             <>
               <circle
                 cx={el.x1}
                 cy={el.y1}
-                r={2.2}
+                r={2.3}
                 fill="#FFFFFF"
                 stroke="#111111"
                 strokeWidth={0.7}
                 style={{ pointerEvents: 'all', cursor: 'move' }}
-                onPointerDown={(e) => beginManipulation(e, { kind: 'arrow-start', id: el.id, orig: { ...el } })}
+                onPointerDown={(e) =>
+                  beginManipulation(e, { kind: 'arrow-start', id: el.id, orig: { ...el } })
+                }
               />
               <circle
                 cx={el.x2}
                 cy={el.y2}
-                r={2.2}
+                r={2.3}
                 fill="#111111"
                 stroke="#FFFFFF"
                 strokeWidth={0.6}
                 style={{ pointerEvents: 'all', cursor: 'move' }}
-                onPointerDown={(e) => beginManipulation(e, { kind: 'arrow-end', id: el.id, orig: { ...el } })}
+                onPointerDown={(e) =>
+                  beginManipulation(e, { kind: 'arrow-end', id: el.id, orig: { ...el } })
+                }
               />
             </>
           )}
@@ -432,7 +545,7 @@ export function PaperCanvasLayer({
       const w = Math.abs(el.x2 - el.x1);
       const h = Math.abs(el.y2 - el.y1);
       return (
-        <g key={el.id}>
+        <g key={el.id} data-canvas-interactive="true">
           {el.type === 'rect' ? (
             <>
               <rect
@@ -444,7 +557,10 @@ export function PaperCanvasLayer({
                 fill="transparent"
                 stroke={el.color || '#111111'}
                 strokeWidth={el.widthMm || 0.65}
-                style={{ pointerEvents: isDraft ? 'none' : 'stroke', cursor: tool === 'eraser' ? 'not-allowed' : 'grab' }}
+                style={{
+                  pointerEvents: isDraft ? 'none' : 'stroke',
+                  cursor: tool === 'eraser' ? 'not-allowed' : 'grab'
+                }}
                 onPointerDown={(e) => {
                   if (tool === 'eraser') {
                     e.stopPropagation();
@@ -476,7 +592,10 @@ export function PaperCanvasLayer({
               fill="transparent"
               stroke={el.color || '#111111'}
               strokeWidth={el.widthMm || 0.65}
-              style={{ pointerEvents: isDraft ? 'none' : 'stroke', cursor: tool === 'eraser' ? 'not-allowed' : 'grab' }}
+              style={{
+                pointerEvents: isDraft ? 'none' : 'stroke',
+                cursor: tool === 'eraser' ? 'not-allowed' : 'grab'
+              }}
               onPointerDown={(e) => {
                 if (tool === 'eraser') {
                   e.stopPropagation();
@@ -502,16 +621,16 @@ export function PaperCanvasLayer({
                 style={{ pointerEvents: 'none' }}
               />
               {[
-                { key: 'nw', cx: el.x1, cy: el.y1 },
-                { key: 'ne', cx: el.x2, cy: el.y1 },
-                { key: 'sw', cx: el.x1, cy: el.y2 },
-                { key: 'se', cx: el.x2, cy: el.y2 }
+                { key: 'nw', cx: x, cy: y },
+                { key: 'ne', cx: x + w, cy: y },
+                { key: 'sw', cx: x, cy: y + h },
+                { key: 'se', cx: x + w, cy: y + h }
               ].map((pt) => (
                 <circle
                   key={pt.key}
                   cx={pt.cx}
                   cy={pt.cy}
-                  r={2.0}
+                  r={2.1}
                   fill="#FFFFFF"
                   stroke="#111111"
                   strokeWidth={0.65}
@@ -521,7 +640,7 @@ export function PaperCanvasLayer({
                       kind: 'shape-corner',
                       corner: pt.key,
                       id: el.id,
-                      orig: { ...el }
+                      orig: { ...el, x1: x, y1: y, x2: x + w, y2: y + h }
                     })
                   }
                 />
@@ -537,11 +656,12 @@ export function PaperCanvasLayer({
 
   const callouts = pageElements.filter((el) => el.type === 'callout');
 
-  // Floating iOS quick bar position for selected Arrow / Box / Circle
   const selectedShapeBarPos =
     selectedEl && selectedEl.type !== 'callout'
       ? {
-          left: Math.max(8, Math.min(paperWidthMm - 36, (selectedEl.x1 + selectedEl.x2) / 2)) * pxPerMm,
+          left:
+            Math.max(8, Math.min(paperWidthMm - 36, (selectedEl.x1 + selectedEl.x2) / 2)) *
+            pxPerMm,
           top: Math.max(8, Math.min(selectedEl.y1, selectedEl.y2) - 10) * pxPerMm
         }
       : null;
@@ -554,6 +674,7 @@ export function PaperCanvasLayer({
         inset: 0,
         zIndex: isDrawingTool ? 8 : 5,
         pointerEvents: isDrawingTool ? 'auto' : 'none',
+        touchAction: isDrawingTool ? 'none' : 'auto',
         cursor:
           tool === 'eraser'
             ? 'not-allowed'
@@ -572,7 +693,11 @@ export function PaperCanvasLayer({
         viewBox={`0 0 ${paperWidthMm} ${paperHeightMm}`}
         width="100%"
         height="100%"
-        style={{ display: 'block', touchAction: isDrawingTool ? 'none' : 'auto', pointerEvents: 'none' }}
+        style={{
+          display: 'block',
+          touchAction: isDrawingTool ? 'none' : 'auto',
+          pointerEvents: 'none'
+        }}
       >
         {pageElements.map((el) => renderShapeSvg(el, false))}
         {draft && renderShapeSvg(draft, true)}
@@ -592,7 +717,8 @@ export function PaperCanvasLayer({
           <button
             type="button"
             className="ios-float-btn"
-            title="Duplicate"
+            title="Copy"
+            aria-label="Copy shape"
             onClick={() => duplicateById(selectedEl.id)}
           >
             <Copy size={12} />
@@ -601,6 +727,7 @@ export function PaperCanvasLayer({
             type="button"
             className="ios-float-btn"
             title="Delete"
+            aria-label="Delete shape"
             onClick={() => deleteById(selectedEl.id)}
           >
             <Trash2 size={12} />
@@ -693,7 +820,7 @@ export function PaperCanvasLayer({
                 }}
                 onChange={(e) => {
                   const clean = sanitizePaperText(e.target.value, 240);
-                  setLocal(
+                  setLocalImmediate(
                     liveElementsRef.current.map((el) =>
                       el.id === c.id ? { ...el, text: clean } : el
                     )
@@ -768,4 +895,4 @@ export function PaperCanvasLayer({
       })}
     </div>
   );
-}
+});

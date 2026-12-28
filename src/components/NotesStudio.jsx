@@ -1,4 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  startTransition,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
 import {
   Printer,
   Save,
@@ -218,39 +226,103 @@ export function NotesStudio({
   const letterSkew = Number.isFinite(Number(note.letterSkew)) ? Number(note.letterSkew) : -5;
   const sizeVariance = Number.isFinite(Number(note.sizeVariance)) ? Number(note.sizeVariance) : 36;
 
-  const updateCanvasElements = (nextElements, recordUndo = true) => {
+  // Local instant-response typing buffer so keystrokes NEVER block on pagination/Canvas measurement
+  const [draftContent, setDraftContent] = useState(note.content || '');
+  const contentSyncTimerRef = useRef(null);
+  const latestNoteRef = useRef(note);
+  latestNoteRef.current = note;
+  const latestCanvasRef = useRef(canvasElements);
+  latestCanvasRef.current = canvasElements;
+  const onChangeNoteRef = useRef(onChangeNote);
+  onChangeNoteRef.current = onChangeNote;
+
+  // Sync draftContent when switching notes or when content changes externally (scanner/sample/bullet)
+  useEffect(() => {
+    if (!directEditPaper) {
+      setDraftContent(note.content || '');
+    }
+  }, [note.id, note.content, directEditPaper]);
+
+  // Reset transient editor state whenever switching to another note
+  useEffect(() => {
+    setUndoStack([]);
+    setRedoStack([]);
+    setActivePageIdx(0);
+    setDirectEditPaper(false);
+    setDraftContent(note.content || '');
+  }, [note.id]);
+
+  // Clean up pending content sync timer on unmount
+  useEffect(() => {
+    return () => {
+      if (contentSyncTimerRef.current) clearTimeout(contentSyncTimerRef.current);
+    };
+  }, []);
+
+  const flushDraftContent = useCallback((overrideText = null) => {
+    if (contentSyncTimerRef.current) {
+      clearTimeout(contentSyncTimerRef.current);
+      contentSyncTimerRef.current = null;
+    }
+    const text = overrideText !== null ? overrideText : draftContent;
+    if (text !== (latestNoteRef.current.content || '')) {
+      onChangeNoteRef.current({ ...latestNoteRef.current, content: text });
+    }
+  }, [draftContent]);
+
+  const handleDraftContentChange = (rawVal) => {
+    const clean = sanitizePaperText(rawVal);
+    setDraftContent(clean);
+    if (contentSyncTimerRef.current) clearTimeout(contentSyncTimerRef.current);
+    contentSyncTimerRef.current = setTimeout(() => {
+      contentSyncTimerRef.current = null;
+      startTransition(() => {
+        onChangeNoteRef.current({ ...latestNoteRef.current, content: clean });
+      });
+    }, 160);
+  };
+
+  const updateCanvasElements = useCallback((nextElements, recordUndo = true) => {
     if (recordUndo) {
-      setUndoStack((prev) => [...prev.slice(-24), canvasElements]);
+      const snapshot = latestCanvasRef.current;
+      setUndoStack((prev) => [...prev.slice(-24), snapshot]);
       setRedoStack([]);
     }
-    onChangeNote({
-      ...note,
+    onChangeNoteRef.current({
+      ...latestNoteRef.current,
       canvasElements: nextElements,
       canvasJson: JSON.stringify(nextElements)
     });
-  };
+  }, []);
 
-  const handleUndo = () => {
-    if (undoStack.length === 0) return;
-    const prev = undoStack[undoStack.length - 1];
-    setRedoStack((r) => [...r.slice(-24), canvasElements]);
-    setUndoStack((u) => u.slice(0, -1));
-    updateCanvasElements(prev, false);
-  };
+  const handleUndo = useCallback(() => {
+    setUndoStack((u) => {
+      if (u.length === 0) return u;
+      const prev = u[u.length - 1];
+      setRedoStack((r) => [...r.slice(-24), latestCanvasRef.current]);
+      updateCanvasElements(prev, false);
+      return u.slice(0, -1);
+    });
+  }, [updateCanvasElements]);
 
-  const handleRedo = () => {
-    if (redoStack.length === 0) return;
-    const next = redoStack[redoStack.length - 1];
-    setUndoStack((u) => [...u.slice(-24), canvasElements]);
-    setRedoStack((r) => r.slice(0, -1));
-    updateCanvasElements(next, false);
-  };
+  const handleRedo = useCallback(() => {
+    setRedoStack((r) => {
+      if (r.length === 0) return r;
+      const next = r[r.length - 1];
+      setUndoStack((u) => [...u.slice(-24), latestCanvasRef.current]);
+      updateCanvasElements(next, false);
+      return r.slice(0, -1);
+    });
+  }, [updateCanvasElements]);
 
+  const shortcutRef = useRef({});
+
+  // Mount global keyboard shortcut listener ONCE (zero per-keystroke listener churn!)
   useEffect(() => {
     const onKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        onSaveNote?.();
+        shortcutRef.current.save?.();
         return;
       }
       const tag = document.activeElement?.tagName?.toLowerCase();
@@ -258,8 +330,8 @@ export function NotesStudio({
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        if (e.shiftKey) handleRedo();
-        else handleUndo();
+        if (e.shiftKey) shortcutRef.current.redo?.();
+        else shortcutRef.current.undo?.();
         return;
       }
 
@@ -272,7 +344,7 @@ export function NotesStudio({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, []);
 
   const marginTopMm = Number.isFinite(Number(note.marginTopMm))
     ? Number(note.marginTopMm)
@@ -353,6 +425,7 @@ export function NotesStudio({
   const noteWithMetrics = useMemo(
     () => ({
       ...note,
+      content: directEditPaper ? draftContent : note.content,
       letterSkew,
       sizeVariance,
       marginTopMm,
@@ -370,6 +443,8 @@ export function NotesStudio({
     }),
     [
       note,
+      directEditPaper,
+      draftContent,
       letterSkew,
       sizeVariance,
       marginTopMm,
@@ -386,6 +461,9 @@ export function NotesStudio({
       canvasElements
     ]
   );
+
+  // Defer heavy pagination & per-character handwriting re-renders so sliders & typing stay 120fps
+  const deferredNoteMetrics = useDeferredValue(noteWithMetrics);
 
   const validation = useMemo(
     () => validateNote(noteWithMetrics, paperPreset.paperWidthMm, paperPreset.paperHeightMm),
@@ -411,9 +489,24 @@ export function NotesStudio({
     [scanTitle, scanRaw, scanParsed, scanWordCount]
   );
 
+  const handleSaveClick = () => {
+    flushDraftContent();
+    if (!validation.valid) {
+      onNotify?.(validation.firstError, true);
+      return;
+    }
+    onSaveNote(noteWithMetrics);
+  };
+
+  shortcutRef.current = {
+    save: handleSaveClick,
+    undo: handleUndo,
+    redo: handleRedo
+  };
+
   const { pages, linesPerPage, totalLines } = useMemo(
-    () => paginateNoteLines(noteWithMetrics, effectiveCalibration, activeFont),
-    [noteWithMetrics, effectiveCalibration, activeFont]
+    () => paginateNoteLines(deferredNoteMetrics, effectiveCalibration, activeFont),
+    [deferredNoteMetrics, effectiveCalibration, activeFont]
   );
 
   const safePageIdx = Math.min(activePageIdx, Math.max(0, pages.length - 1));
@@ -559,6 +652,7 @@ export function NotesStudio({
   };
 
   const handlePrint = () => {
+    flushDraftContent();
     if (!validation.valid) {
       onNotify?.(validation.firstError, true);
       return;
@@ -576,6 +670,7 @@ export function NotesStudio({
   };
 
   const handleExportPng = async () => {
+    flushDraftContent();
     await exportPageToPng({
       note: noteWithMetrics,
       calibration: effectiveCalibration,
@@ -615,7 +710,7 @@ export function NotesStudio({
   };
 
   const smudgeOpacity = Math.max(0, Math.min(1, paperSmudge / 100));
-  const grainOpacity = paperPreset.isYellowPad ? 0.08 * smudgeOpacity : 0.045 * smudgeOpacity;
+  const grainOpacity = paperPreset.isYellowPad ? 0.55 * smudgeOpacity : 0.35 * smudgeOpacity;
 
   return (
     <div className="studio-viewport-wrap ios-push-enter">
@@ -625,7 +720,10 @@ export function NotesStudio({
           id="btn-back-notes"
           type="button"
           className="ios-back-btn"
-          onClick={onBackToHome}
+          onClick={() => {
+            flushDraftContent();
+            onBackToHome?.();
+          }}
         >
           <ChevronLeft size={18} strokeWidth={2.2} />
           <span>Notes</span>
@@ -1795,13 +1893,7 @@ export function NotesStudio({
                 id="btn-save-note"
                 type="button"
                 className="btn btn-sm"
-                onClick={() => {
-                  if (!validation.valid) {
-                    onNotify?.(validation.firstError, true);
-                    return;
-                  }
-                  onSaveNote(noteWithMetrics);
-                }}
+                onClick={handleSaveClick}
                 disabled={savingNote || !validation.valid}
                 title="Save note (Ctrl+S)"
               >
@@ -2429,13 +2521,14 @@ export function NotesStudio({
                   <textarea
                     autoFocus
                     className="paper-direct-textarea"
-                    value={note.content}
+                    value={draftContent}
                     maxLength={LIMITS.NOTE_CONTENT_MAX}
                     onClick={(e) => e.stopPropagation()}
-                    onBlur={() => setDirectEditPaper(false)}
-                    onChange={(e) =>
-                      onChangeNote({ ...note, content: sanitizePaperText(e.target.value) })
-                    }
+                    onBlur={() => {
+                      flushDraftContent();
+                      setDirectEditPaper(false);
+                    }}
+                    onChange={(e) => handleDraftContentChange(e.target.value)}
                     style={{
                       position: 'absolute',
                       left: `${(effectiveCalibration.marginLeftMm + 2.2) * pxPerMm}px`,
@@ -2478,7 +2571,7 @@ export function NotesStudio({
                         <OrganicText
                           text={lineText}
                           lineIndex={safePageIdx * linesPerPage + lIdx}
-                          note={noteWithMetrics}
+                          note={deferredNoteMetrics}
                           pxPerMm={pxPerMm}
                         />
                       </div>
@@ -2498,7 +2591,7 @@ export function NotesStudio({
                 elements={canvasElements}
                 onChangeElements={updateCanvasElements}
                 activeFontFamily={activeFontFamily}
-                noteStyle={noteWithMetrics}
+                noteStyle={deferredNoteMetrics}
               />
             </div>
           </div>

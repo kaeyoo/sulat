@@ -1,9 +1,32 @@
 import React from 'react';
 import { computeCharTransform } from '../lib/printEngine.js';
 
+function areOrganicPropsEqual(prev, next) {
+  if (
+    prev.text !== next.text ||
+    prev.lineIndex !== next.lineIndex ||
+    prev.pxPerMm !== next.pxPerMm
+  ) {
+    return false;
+  }
+  const pn = prev.note || {};
+  const nn = next.note || {};
+  return (
+    pn.letterSkew === nn.letterSkew &&
+    pn.sizeVariance === nn.sizeVariance &&
+    pn.jitter === nn.jitter &&
+    pn.slantVariance === nn.slantVariance &&
+    pn.pressureVariance === nn.pressureVariance &&
+    pn.charSpacing === nn.charSpacing &&
+    Boolean(pn.textUnderline) === Boolean(nn.textUnderline) &&
+    Boolean(pn.textStrike) === Boolean(nn.textStrike)
+  );
+}
+
 /**
- * Memoized organic handwriting text renderer so dragging/resizing canvas overlays
- * runs at a silky 120fps without re-rendering hundreds of character spans.
+ * Strictly memoized organic handwriting text renderer.
+ * Compares only visual typography primitives so unrelated Studio updates
+ * (title edits, tool switches, canvas dragging, guides) skip 100% of re-renders.
  */
 export const OrganicText = React.memo(function OrganicText({
   text,
@@ -57,4 +80,4 @@ export const OrganicText = React.memo(function OrganicText({
       </span>
     );
   });
-});
+}, areOrganicPropsEqual);
