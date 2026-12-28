@@ -22,6 +22,7 @@ export const PaperCanvasLayer = React.memo(function PaperCanvasLayer({
   elements,
   onChangeElements,
   activeFontFamily,
+  variantFamilies = [],
   noteStyle = {}
 }) {
   const containerRef = useRef(null);
@@ -846,6 +847,8 @@ export const PaperCanvasLayer = React.memo(function PaperCanvasLayer({
                       lineIndex={pageIndex * 50 + idx + 200}
                       note={noteStyle}
                       pxPerMm={pxPerMm}
+                      variantFamilies={variantFamilies}
+                      inkColor={c.color || inkColor}
                     />
                   </div>
                 ))}

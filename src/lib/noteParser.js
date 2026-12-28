@@ -22,18 +22,26 @@ async function preprocessImageForOcr(fileOrUrl) {
       const imageData = ctx.getImageData(0, 0, w, h);
       const d = imageData.data;
 
-      // Mild grayscale + contrast stretch to strip yellow pad tint and enhance ink text
+      // Estimate 90th-percentile paper luminance so yellow pads & dim scans normalize cleanly
+      const lums = [];
+      for (let i = 0; i < d.length; i += 16) {
+        lums.push(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+      }
+      lums.sort((a, b) => a - b);
+      const paperWhite = Math.max(135, lums[Math.floor(lums.length * 0.9)] || 225);
+
+      // Normalize paper tint to crisp white, suppress only faint ruled lines, and darken ink strokes
       for (let i = 0; i < d.length; i += 4) {
         const r = d[i];
         const g = d[i + 1];
         const b = d[i + 2];
-        // Suppress light blue ruling lines
-        if (b > r + 18 && b > 140 && g > 130) {
+        // Suppress only very light cyan/blue ruling lines while preserving blue ballpen handwriting
+        if (b > r + 16 && b > 175 && g > 165 && r > 120) {
           d[i] = d[i + 1] = d[i + 2] = 255;
           continue;
         }
-        let lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        lum = Math.max(0, Math.min(255, (lum - 128) * 1.38 + 138));
+        let lum = (0.299 * r + 0.587 * g + 0.114 * b) * (248 / paperWhite);
+        lum = Math.max(0, Math.min(255, (lum - 148) * 1.65 + 158));
         d[i] = d[i + 1] = d[i + 2] = lum;
       }
       ctx.putImageData(imageData, 0, 0);

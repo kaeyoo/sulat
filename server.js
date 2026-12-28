@@ -23,6 +23,8 @@ app.use(
     setHeaders: (res, filePath) => {
       if (filePath.endsWith('index.html')) {
         res.setHeader('Cache-Control', 'no-cache');
+      } else if (filePath.endsWith('.mjs')) {
+        res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
       }
     }
   })

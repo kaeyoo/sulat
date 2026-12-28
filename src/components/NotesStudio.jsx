@@ -66,14 +66,17 @@ import {
   paginateNoteLines,
   printNotesDocument,
   printCalibrationSheet,
-  exportPageToPng
+  exportPageToPng,
+  computeLineIndentMm
 } from '../lib/printEngine.js';
+import { getCustomFontVariantFamilies } from '../lib/fontEngine.js';
 import {
   runNoteOcr,
   formatParsedNote,
   countWords,
   SAMPLE_SCAN_TEXT
 } from '../lib/noteParser.js';
+import { extractDocumentPages, detectDocumentKind } from '../lib/documentReader.js';
 import {
   validateNote,
   validateCalibration,
@@ -632,12 +635,95 @@ export function NotesStudio({
     }
     const baseTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 140);
     setScanTitle(baseTitle || 'Scanned Note');
+    const kind = detectDocumentKind(file);
 
-    if (file.type.startsWith('text/') || /\.(txt|md)$/i.test(file.name)) {
+    if (kind === 'text') {
       const text = sanitizePaperText(await file.text(), LIMITS.SCAN_TEXT_MAX);
       setScanRaw(text);
       setScanParsed(formatParsedNote(text, scanMode, baseTitle));
       onNotify?.(`Parsed ${countWords(text)} words from file.`);
+      return;
+    }
+
+    if (kind === 'pdf' || kind === 'docx') {
+      setOcrState({
+        running: true,
+        status: kind === 'pdf' ? 'Opening PDF…' : 'Opening Word document…',
+        progress: 6,
+        confidence: null
+      });
+      try {
+        const doc = await extractDocumentPages(file, {
+          maxPages: 6,
+          maxImages: 6,
+          scale: 2.0,
+          onProgress: (prog) => setOcrState((prev) => ({ ...prev, ...prog, running: true }))
+        });
+
+        const chunks = [];
+        if (doc.extractedText && doc.extractedText.trim()) {
+          chunks.push(doc.extractedText.trim());
+        }
+
+        // If scanned handwritten PDF (little/no embedded text) or Word doc with handwritten note photos, run OCR!
+        const shouldOcrPages =
+          doc.pages.length > 0 &&
+          (kind === 'docx' || (doc.extractedText || '').trim().length < 40);
+
+        let avgConf = null;
+        if (shouldOcrPages) {
+          const ocrLimit = Math.min(doc.pages.length, 4);
+          let confSum = 0;
+          let confCount = 0;
+          for (let i = 0; i < ocrLimit; i++) {
+            const pg = doc.pages[i];
+            setOcrState({
+              running: true,
+              status: `Reading handwritten note (${pg.label} of ${ocrLimit})…`,
+              progress: Math.round(35 + (i / ocrLimit) * 58),
+              confidence: null
+            });
+            const res = await runNoteOcr(pg.dataUrl, (prog) => {
+              const pageFrac = (prog.progress || 0) / 100;
+              setOcrState({
+                running: true,
+                status: `Reading handwriting (${pg.label} of ${ocrLimit})…`,
+                progress: Math.round(35 + ((i + pageFrac) / ocrLimit) * 60),
+                confidence: null
+              });
+            });
+            if (res.rawText && res.rawText.trim()) {
+              chunks.push(res.rawText.trim());
+              confSum += res.confidence || 0;
+              confCount++;
+            }
+          }
+          if (confCount > 0) avgConf = Math.round(confSum / confCount);
+        }
+
+        const combined = sanitizePaperText(chunks.join('\n\n'), LIMITS.SCAN_TEXT_MAX);
+        if (!combined.trim()) {
+          setOcrState({ running: false, status: 'No text detected', progress: 100, confidence: 0 });
+          onNotify?.(
+            'No readable text or handwritten ink found in this document. Try a clearer scan.',
+            true
+          );
+          return;
+        }
+        setScanRaw(combined);
+        const formatted = formatParsedNote(combined, scanMode, baseTitle).slice(
+          0,
+          LIMITS.SCAN_TEXT_MAX
+        );
+        setScanParsed(formatted);
+        setOcrState({ running: false, status: 'Done', progress: 100, confidence: avgConf });
+        onNotify?.(
+          `Read ${countWords(formatted)} words from ${kind === 'pdf' ? 'PDF' : 'Word document'}${avgConf ? ` (${avgConf}% handwriting OCR)` : ''}.`
+        );
+      } catch (err) {
+        setOcrState({ running: false, status: 'Read failed', progress: 0, confidence: null });
+        onNotify?.(`Could not read document: ${err.message}`, true);
+      }
       return;
     }
 
@@ -670,7 +756,7 @@ export function NotesStudio({
       : scanParsed;
     onChangeNote({
       ...note,
-      title: note.title === SAMPLE_LECTURE_NOTE.title || !note.title.trim() ? scanTitle : note.title,
+      title: !note.title.trim() || note.title === 'Untitled Note' ? scanTitle : note.title,
       content: sanitizePaperText(nextContent)
     });
     setActivePageIdx(0);
@@ -1707,16 +1793,19 @@ export function NotesStudio({
                   </div>
 
                   <label className="upload-dropzone" style={{ display: 'block', padding: '14px 12px', marginBottom: 10 }}>
-                    <Upload size={18} color="#111111" />
+                    <Upload size={18} color="var(--label-primary)" />
                     <div style={{ fontWeight: 600, fontSize: '0.82rem', marginTop: 4 }}>
-                      {ocrState.running ? ocrState.status : 'Upload Photo or .TXT / .MD'}
+                      {ocrState.running ? ocrState.status : 'Upload Photo, PDF, or Word (.docx)'}
                     </div>
-                    <div className="helper-note">Built-in OCR extracts &amp; structures notes</div>
+                    <div className="helper-note">Reads handwritten notes, scanned PDFs, Word &amp; .TXT</div>
                     <input
                       type="file"
-                      accept="image/*,.txt,.md"
+                      accept="image/*,.pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                       style={{ display: 'none' }}
-                      onChange={(e) => handleScanFile(e.target.files?.[0])}
+                      onChange={(e) => {
+                        handleScanFile(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
                     />
                   </label>
 
@@ -2623,6 +2712,11 @@ export function NotesStudio({
                   />
                 ) : (
                   currentLines.map((lineText, lIdx) => {
+                    const globalLineIdx = safePageIdx * linesPerPage + lIdx;
+                    const indentMm = computeLineIndentMm(globalLineIdx, deferredNoteMetrics);
+                    const variantFamilies = activeFont?.isCustom
+                      ? getCustomFontVariantFamilies(activeFont.cssFamily)
+                      : [];
                     const baselineTopMm =
                       effectiveCalibration.marginTopMm +
                       (lIdx + 1) * effectiveCalibration.lineSpacingMm +
@@ -2634,7 +2728,7 @@ export function NotesStudio({
                         key={lIdx}
                         style={{
                           position: 'absolute',
-                          left: `${(effectiveCalibration.marginLeftMm + 2.2) * pxPerMm}px`,
+                          left: `${(effectiveCalibration.marginLeftMm + 2.2 + indentMm) * pxPerMm}px`,
                           right: `${effectiveCalibration.marginRightMm * pxPerMm}px`,
                           top: `${topPx}px`,
                           height: `${effectiveCalibration.lineSpacingMm * pxPerMm}px`,
@@ -2647,9 +2741,11 @@ export function NotesStudio({
                       >
                         <OrganicText
                           text={lineText}
-                          lineIndex={safePageIdx * linesPerPage + lIdx}
+                          lineIndex={globalLineIdx}
                           note={deferredNoteMetrics}
                           pxPerMm={pxPerMm}
+                          variantFamilies={variantFamilies}
+                          inkColor={note.inkColor || '#111111'}
                         />
                       </div>
                     );
@@ -2668,6 +2764,9 @@ export function NotesStudio({
                 elements={canvasElements}
                 onChangeElements={updateCanvasElements}
                 activeFontFamily={activeFontFamily}
+                variantFamilies={
+                  activeFont?.isCustom ? getCustomFontVariantFamilies(activeFont.cssFamily) : []
+                }
                 noteStyle={deferredNoteMetrics}
               />
             </div>

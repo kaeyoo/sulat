@@ -642,7 +642,54 @@ export function extractCustomCropFromImage(img, normRect, threshold = 148) {
 }
 
 /**
+ * Non-linear organic hand-stroke deformation for glyph variant synthesis.
+ * Produces 4 genuinely distinct handwritten outlines per character (different bowl width,
+ * ascender curve, vertical stretch, arch bend, and stroke lean) while keeping the user's real style.
+ */
+function deformGlyphPoint(rawX, rawY, unicode, variantIndex) {
+  if (variantIndex === 0) return [rawX, rawY];
+
+  // Per-(char, variant) deterministic hash so every letter warps in its own unique hand motion
+  let h = Math.imul((unicode + 37) ^ (variantIndex * 0x9e3779b1), 0x01000193);
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7feb352d);
+  h ^= h >>> 15;
+  const r1 = ((h >>> 0) % 1000) / 1000 - 0.5; // -0.5..+0.5
+  const r2 = (((h >>> 8) % 1000) / 1000) - 0.5;
+  const r3 = (((h >>> 16) % 1000) / 1000) - 0.5;
+
+  const ny = rawY / 560; // normalized vertical coordinate (~ -0.35 to +1.35)
+  const nx = rawX / 520; // normalized horizontal coordinate (~ 0 to 1.2)
+
+  if (variantIndex === 1) {
+    // Variant 1: Taller, slightly pinched & forward-curved upper stroke
+    const sx = 0.92 + r1 * 0.08;
+    const sy = 1.07 + r2 * 0.08;
+    const bendX = ny * ny * (44 + r3 * 36) + Math.sin(ny * 3.1 + r1) * 18;
+    const liftY = Math.sin(nx * 2.8 + r2) * 20;
+    return [rawX * sx + bendX, rawY * sy + liftY];
+  }
+
+  if (variantIndex === 2) {
+    // Variant 2: Wider mid-belly, slightly more compact height, relaxed backward top curve
+    const sx = 1.08 + r1 * 0.08;
+    const sy = 0.92 + r2 * 0.08;
+    const bellyX = Math.sin(ny * Math.PI) * (28 + r3 * 24) - ny * (26 + r1 * 22);
+    const settleY = -nx * (22 + r2 * 18);
+    return [rawX * sx + bellyX, rawY * sy + settleY];
+  }
+
+  // Variant 3: Expressive hurried hand — asymmetric diagonal wave + arch lift
+  const sx = 0.98 + r1 * 0.14;
+  const sy = 1.01 + r2 * 0.14;
+  const waveX = Math.sin(ny * 4.2 + r3 * 3) * 24 + ny * (r1 * 56);
+  const archY = Math.cos(nx * 2.6 + r1 * 2) * 24 + nx * (r2 * 28);
+  return [rawX * sx + waveX, rawY * sy + archY];
+}
+
+/**
  * Compile a Sulat custom handwriting font object into a genuine binary OpenType/TrueType (.ttf) ArrayBuffer!
+ * Pass variantIndex (0..3) to synthesize naturally inconsistent hand-warped glyph outlines.
  */
 export function compileHandwritingFont({
   name = 'My Sulat Font',
@@ -650,12 +697,15 @@ export function compileHandwritingFont({
   letterSpacing = 0,
   slantDeg = 0,
   baselineOffset = 0,
-  strokeWeight = 1.0
+  strokeWeight = 1.0,
+  variantIndex = 0
 }) {
-  const safeFamily = (name || 'SulatCustom')
-    .replace(/[^a-zA-Z0-9 _-]/g, '')
-    .trim()
-    .slice(0, 42) || 'SulatCustom';
+  const baseSafe =
+    (name || 'SulatCustom')
+      .replace(/[^a-zA-Z0-9 _-]/g, '')
+      .trim()
+      .slice(0, 38) || 'SulatCustom';
+  const safeFamily = variantIndex > 0 ? `${baseSafe}_v${variantIndex}` : baseSafe;
 
   const notdefPath = new opentype.Path();
   notdefPath.moveTo(80, 0);
@@ -678,7 +728,9 @@ export function compileHandwritingFont({
     })
   ];
 
-  const shear = Math.tan((slantDeg * Math.PI) / 180);
+  const variantSlantDelta =
+    variantIndex === 1 ? 2.6 : variantIndex === 2 ? -2.4 : variantIndex === 3 ? 1.5 : 0;
+  const shear = Math.tan(((slantDeg + variantSlantDelta) * Math.PI) / 180);
   const scaleFactor = Math.max(0.75, Math.min(1.35, 0.92 + (strokeWeight - 1) * 0.14));
 
   for (const [char, glyphData] of Object.entries(glyphs)) {
@@ -693,10 +745,11 @@ export function compileHandwritingFont({
       if (!Array.isArray(contour) || contour.length < 3) continue;
       validContourCount++;
       for (let i = 0; i < contour.length; i++) {
-        const rawX = contour[i][0] * scaleFactor;
-        const rawY = contour[i][1] * scaleFactor + baselineOffset;
-        const x = Math.round(rawX + rawY * shear);
-        const y = Math.round(rawY);
+        const baseX = contour[i][0] * scaleFactor;
+        const baseY = contour[i][1] * scaleFactor + baselineOffset;
+        const [warpedX, warpedY] = deformGlyphPoint(baseX, baseY, unicode, variantIndex);
+        const x = Math.round(warpedX + warpedY * shear);
+        const y = Math.round(warpedY);
         if (i === 0) path.moveTo(x, y);
         else path.lineTo(x, y);
       }
@@ -705,9 +758,14 @@ export function compileHandwritingFont({
 
     if (validContourCount === 0) continue;
 
+    const advScale =
+      variantIndex === 1 ? 0.94 : variantIndex === 2 ? 1.07 : variantIndex === 3 ? 1.01 : 1.0;
     const adv = Math.max(
       180,
-      Math.min(1100, Math.round((glyphData.advanceWidth || 520) * scaleFactor + letterSpacing))
+      Math.min(
+        1100,
+        Math.round((glyphData.advanceWidth || 520) * scaleFactor * advScale + letterSpacing)
+      )
     );
 
     otGlyphs.push(
@@ -733,36 +791,82 @@ export function compileHandwritingFont({
   return { font, arrayBuffer, familyName: safeFamily };
 }
 
+const CUSTOM_VARIANT_COUNT = 4;
+
 /**
- * Dynamically register a compiled handwriting font into document.fonts
- * and cache a base64 data URL so Notes Studio AND the Print iframe can both render it!
+ * Dynamically register a compiled handwriting font + 3 hand-warped glyph variant faces
+ * into document.fonts and cache base64 data URLs so Live Studio, Print, and PNG export
+ * render genuinely different letter shapes across repeated characters.
  */
 export async function registerCustomFontFace(fontId, fontDef) {
-  const cssFamily = `SulatFont_${fontId.replace(/[^a-zA-Z0-9]/g, '_')}`;
-  const { arrayBuffer } = compileHandwritingFont(fontDef);
+  const baseFamily = `SulatFont_${fontId.replace(/[^a-zA-Z0-9]/g, '_')}`;
+  const variantFamilies = [
+    baseFamily,
+    `${baseFamily}_v1`,
+    `${baseFamily}_v2`,
+    `${baseFamily}_v3`
+  ];
 
-  // Remove old instance if re-compiling the same fontId
-  if (loadedFontFaces.has(cssFamily)) {
-    try {
-      document.fonts.delete(loadedFontFaces.get(cssFamily));
-    } catch {
-      // ignore
-    }
-  }
+  let primaryBuffer = null;
+  let primaryDataUrl = null;
 
-  const face = new FontFace(cssFamily, arrayBuffer);
-  await face.load();
-  document.fonts.add(face);
-  loadedFontFaces.set(cssFamily, face);
+  await Promise.all(
+    variantFamilies.map(async (fam, vIdx) => {
+      const { arrayBuffer } = compileHandwritingFont({
+        ...fontDef,
+        variantIndex: vIdx
+      });
 
-  const dataUrl = arrayBufferToDataUrl(arrayBuffer, 'font/ttf');
-  fontBlobUrls.set(cssFamily, dataUrl);
+      if (loadedFontFaces.has(fam)) {
+        try {
+          document.fonts.delete(loadedFontFaces.get(fam));
+        } catch {
+          // ignore
+        }
+      }
 
-  return { cssFamily, arrayBuffer, dataUrl };
+      const face = new FontFace(fam, arrayBuffer);
+      await face.load();
+      document.fonts.add(face);
+      loadedFontFaces.set(fam, face);
+
+      const dataUrl = arrayBufferToDataUrl(arrayBuffer, 'font/ttf');
+      fontBlobUrls.set(fam, dataUrl);
+
+      if (vIdx === 0) {
+        primaryBuffer = arrayBuffer;
+        primaryDataUrl = dataUrl;
+      }
+    })
+  );
+
+  return {
+    cssFamily: baseFamily,
+    variantFamilies,
+    arrayBuffer: primaryBuffer,
+    dataUrl: primaryDataUrl
+  };
 }
 
 export function getCustomFontDataUrl(cssFamily) {
   return fontBlobUrls.get(cssFamily) || null;
+}
+
+export function getCustomFontVariantFamilies(cssFamily) {
+  if (!cssFamily) return [];
+  const fams = [];
+  for (let i = 0; i < CUSTOM_VARIANT_COUNT; i++) {
+    const fam = i === 0 ? cssFamily : `${cssFamily}_v${i}`;
+    if (fontBlobUrls.has(fam)) fams.push(fam);
+  }
+  return fams;
+}
+
+export function getCustomFontVariantDataUrls(cssFamily) {
+  return getCustomFontVariantFamilies(cssFamily).map((fam) => ({
+    cssFamily: fam,
+    dataUrl: fontBlobUrls.get(fam)
+  }));
 }
 
 export function downloadCompiledFont(fontDef) {

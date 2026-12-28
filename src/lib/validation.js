@@ -14,6 +14,7 @@ export const LIMITS = Object.freeze({
   SCAN_TEXT_MAX: 25000,
   SCAN_WORDS_MAX: 10000,
   MAX_IMAGE_BYTES: 12 * 1024 * 1024,
+  MAX_DOC_BYTES: 20 * 1024 * 1024,
   MAX_TEXT_BYTES: 2 * 1024 * 1024
 });
 
@@ -35,10 +36,10 @@ export function sanitizePaperText(text, maxLen = LIMITS.NOTE_CONTENT_MAX) {
  * Returns a gentle warning + naturalness score (0..100) so users can one-click Humanize.
  */
 export function validateHandwritingNaturalness(note = {}) {
-  const sizeVar = Number(note.sizeVariance ?? 36);
-  const jitter = Number(note.jitter ?? 30);
-  const slant = Number(note.slantVariance ?? 26);
-  const pressure = Number(note.pressureVariance ?? 24);
+  const sizeVar = Number(note.sizeVariance ?? 52);
+  const jitter = Number(note.jitter ?? 44);
+  const slant = Number(note.slantVariance ?? 42);
+  const pressure = Number(note.pressureVariance ?? 36);
   const skew = Math.abs(Number(note.letterSkew ?? -5));
 
   const score = Math.min(
@@ -51,15 +52,16 @@ export function validateHandwritingNaturalness(note = {}) {
     score,
     tooUniform,
     warning: tooUniform
-      ? 'Letters look too uniform. Increase Big/Small Letter Mix or Baseline Drift for natural handwriting.'
+      ? 'Letters look too uniform. Increase Letter Variation or Baseline Drift for natural handwriting.'
       : null
   };
 }
 
 export function validateImageFile(file) {
   if (!file) return 'No file selected.';
-  const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
-  if (!allowed.includes(file.type)) {
+  const name = (file.name || '').toLowerCase();
+  const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp'];
+  if (!allowed.includes(file.type) && !/\.(png|jpe?g|webp|gif|bmp)$/i.test(name)) {
     return 'Unsupported image format. Please upload a PNG, JPG, or WEBP file.';
   }
   if (file.size > LIMITS.MAX_IMAGE_BYTES) {
@@ -68,19 +70,56 @@ export function validateImageFile(file) {
   return null;
 }
 
+export function validatePastNotesFile(file) {
+  if (!file) return 'No file selected.';
+  const name = (file.name || '').toLowerCase();
+  const type = (file.type || '').toLowerCase();
+  if (type === 'application/msword' || name.endsWith('.doc')) {
+    return 'Legacy .doc files are not supported. Save as .docx or .pdf and upload again.';
+  }
+  const isPdf = type === 'application/pdf' || name.endsWith('.pdf');
+  const isDocx =
+    type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    name.endsWith('.docx');
+  if (isPdf || isDocx) {
+    if (file.size > LIMITS.MAX_DOC_BYTES) {
+      return `Document is too large (${(file.size / 1024 / 1024).toFixed(1)} MB). Maximum allowed size is 20 MB.`;
+    }
+    return null;
+  }
+  const imgErr = validateImageFile(file);
+  if (!imgErr) return null;
+  return 'Please upload a handwritten note Photo (PNG/JPG/WEBP), PDF (.pdf), or Word (.docx) file.';
+}
+
 export function validateScannerFile(file) {
   if (!file) return 'No file selected.';
-  const isText = file.type.startsWith('text/') || /\.(txt|md)$/i.test(file.name);
+  const name = (file.name || '').toLowerCase();
+  const type = (file.type || '').toLowerCase();
+  if (type === 'application/msword' || name.endsWith('.doc')) {
+    return 'Legacy .doc files are not supported. Save as .docx or .pdf and upload again.';
+  }
+  const isText = type.startsWith('text/') || /\.(txt|md)$/i.test(name);
   if (isText) {
     if (file.size > LIMITS.MAX_TEXT_BYTES) {
       return 'Text file exceeds the 2 MB limit.';
     }
     return null;
   }
-  if (file.type.startsWith('image/')) {
+  const isPdf = type === 'application/pdf' || name.endsWith('.pdf');
+  const isDocx =
+    type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    name.endsWith('.docx');
+  if (isPdf || isDocx) {
+    if (file.size > LIMITS.MAX_DOC_BYTES) {
+      return `Document is too large (${(file.size / 1024 / 1024).toFixed(1)} MB). Maximum allowed size is 20 MB.`;
+    }
+    return null;
+  }
+  if (type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(name)) {
     return validateImageFile(file);
   }
-  return 'Please upload a PNG/JPG/WEBP image or a .txt / .md text file.';
+  return 'Please upload a Photo (PNG/JPG/WEBP), PDF (.pdf), Word (.docx), or .txt / .md file.';
 }
 
 export function validateNote(note, paperWidthMm = 215.9, paperHeightMm = 330.2) {

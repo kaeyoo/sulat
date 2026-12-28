@@ -13,7 +13,10 @@ import {
   RotateCcw,
   AlertCircle,
   Camera,
-  ScanLine
+  ScanLine,
+  FileText,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import {
   TEMPLATE_CHARS,
@@ -22,12 +25,20 @@ import {
   extractCustomCropFromImage,
   strokesToGlyphData,
   registerCustomFontFace,
+  getCustomFontVariantFamilies,
   downloadCompiledFont,
   glyphContoursToSvgPath,
   generateSampleFilledTemplateDataUrl
 } from '../lib/fontEngine.js';
 import { printGlyphTemplate } from '../lib/printEngine.js';
-import { validateFont, validateImageFile, sanitizePaperText } from '../lib/validation.js';
+import { extractDocumentPages, detectDocumentKind } from '../lib/documentReader.js';
+import { runNoteOcr } from '../lib/noteParser.js';
+import {
+  validateFont,
+  validateImageFile,
+  validatePastNotesFile,
+  sanitizePaperText
+} from '../lib/validation.js';
 import { OrganicText } from './OrganicText.jsx';
 
 export function FontStudio({
@@ -101,6 +112,17 @@ export function FontStudio({
   const [uploadedImg, setUploadedImg] = useState(null);
   const [segments, setSegments] = useState([]);
   const [activeSegmentId, setActiveSegmentId] = useState(null);
+
+  // Multi-page PDF / Word (.docx) state & handwritten OCR reading in Past Notes
+  const [docPages, setDocPages] = useState([]);
+  const [docPageIdx, setDocPageIdx] = useState(0);
+  const [docName, setDocName] = useState('');
+  const [docExtractedText, setDocExtractedText] = useState('');
+  const [docLoadingStatus, setDocLoadingStatus] = useState('');
+  const [readingNoteOcr, setReadingNoteOcr] = useState(false);
+  const [readNoteProgress, setReadNoteProgress] = useState({ status: '', progress: 0 });
+  const [readNoteText, setReadNoteText] = useState('');
+  const [readNoteConfidence, setReadNoteConfidence] = useState(null);
 
   // Interactive manual crop on past notes image
   const [cropStart, setCropStart] = useState(null);
@@ -223,6 +245,113 @@ export function FontStudio({
       loadImageFromUrl(dataUrl);
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleLoadPastNotesFile = async (file) => {
+    if (!file) return;
+    const err = validatePastNotesFile(file);
+    if (err) {
+      onNotify(err, true);
+      return;
+    }
+
+    setReadNoteText('');
+    setReadNoteConfidence(null);
+    setDocExtractedText('');
+    setDocName(file.name || 'Past Note');
+
+    const kind = detectDocumentKind(file);
+    if (kind === 'image') {
+      setDocPages([]);
+      setDocPageIdx(0);
+      const reader = new FileReader();
+      reader.onload = () => {
+        loadImageFromUrl(reader.result, 'notes');
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
+    setProcessing(true);
+    setDocLoadingStatus(kind === 'pdf' ? 'Reading PDF…' : 'Reading Word…');
+    try {
+      const result = await extractDocumentPages(file, {
+        maxPages: 8,
+        maxImages: 10,
+        scale: 2.0,
+        onProgress: (p) => setDocLoadingStatus(p?.status || 'Reading…')
+      });
+
+      setDocExtractedText(result.extractedText || '');
+
+      if (result.pages && result.pages.length > 0) {
+        setDocPages(result.pages);
+        setDocPageIdx(0);
+        setDocLoadingStatus('');
+        loadImageFromUrl(result.pages[0].dataUrl, 'notes');
+        const label = kind === 'pdf' ? 'page' : 'embedded note image';
+        onNotify(
+          `Loaded "${file.name}" (${result.pages.length} ${label}${result.pages.length > 1 ? 's' : ''}). Tap any stroke to capture letters or click "Read Handwritten Note" to read the text.`
+        );
+      } else {
+        setDocPages([]);
+        setDocPageIdx(0);
+        setProcessing(false);
+        setDocLoadingStatus('');
+        if (result.extractedText) {
+          setReadNoteText(result.extractedText);
+          onNotify(
+            `Read typed text from "${file.name}", but no handwritten note photos were embedded. Paste a handwritten photo inside the Word file or upload a scanned PDF/photo to capture letters.`
+          );
+        } else {
+          onNotify('No pages or handwritten note images found in that file.', true);
+        }
+      }
+    } catch (loadErr) {
+      setProcessing(false);
+      setDocLoadingStatus('');
+      onNotify(loadErr?.message || 'Could not read document.', true);
+    }
+  };
+
+  const handleSwitchDocPage = (nextIdx) => {
+    if (!docPages.length) return;
+    const clamped = Math.max(0, Math.min(docPages.length - 1, nextIdx));
+    if (clamped === docPageIdx) return;
+    setDocPageIdx(clamped);
+    setReadNoteText('');
+    setReadNoteConfidence(null);
+    loadImageFromUrl(docPages[clamped].dataUrl, 'notes');
+  };
+
+  const handleReadPastNoteHandwriting = async () => {
+    if (!uploadedUrl || readingNoteOcr) return;
+    setReadingNoteOcr(true);
+    setReadNoteProgress({ status: 'Preparing handwritten page…', progress: 6 });
+    try {
+      const { rawText, confidence } = await runNoteOcr(uploadedUrl, (p) => {
+        setReadNoteProgress(p);
+      });
+      const finalText = rawText || docExtractedText || '';
+      setReadNoteText(finalText);
+      setReadNoteConfidence(rawText ? confidence : null);
+      if (finalText) {
+        onNotify(
+          rawText
+            ? `Read handwritten note (${confidence}% confidence).`
+            : 'Extracted text from document layer.'
+        );
+      } else {
+        onNotify(
+          'Could not read clear words from this page — try brighter lighting or a clearer scan.',
+          true
+        );
+      }
+    } catch (ocrErr) {
+      onNotify(`Could not read handwritten note: ${ocrErr?.message || 'OCR error'}`, true);
+    } finally {
+      setReadingNoteOcr(false);
+    }
   };
 
   const loadImageFromUrl = (dataUrl, modeOverride = null) => {
@@ -720,7 +849,7 @@ export function FontStudio({
               {captureMode === 'notes' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <p className="helper-note" style={{ margin: 0 }}>
-                    Scan or upload a photo of your yellow pad or notebook notes. Sulat strips ruled lines, segments ink strokes, and lets you crop any letter into your font.
+                    Scan a photo or upload a PDF or Word (.docx) file of your past handwritten notes. Sulat reads handwritten pages, strips ruled lines, and lets you capture any letter into your font.
                   </p>
                   <div className="scan-capture-row">
                     <label className="scan-capture-btn" htmlFor="past-notes-camera-input">
@@ -734,27 +863,80 @@ export function FontStudio({
                         capture="environment"
                         style={{ display: 'none' }}
                         onChange={(e) => {
-                          handleLoadImageFile(e.target.files?.[0]);
+                          handleLoadPastNotesFile(e.target.files?.[0]);
                           e.target.value = '';
                         }}
                       />
                     </label>
                     <label className="scan-capture-btn" htmlFor="past-notes-file-input">
-                      <FileImage size={20} color="var(--label-primary)" />
-                      <span>{processing ? 'Segmenting…' : 'Upload Photo'}</span>
-                      <span className="scan-capture-sub">Strips pad lines</span>
+                      <FileText size={20} color="var(--label-primary)" />
+                      <span>{processing ? (docLoadingStatus || 'Reading…') : 'Photo / PDF / Word'}</span>
+                      <span className="scan-capture-sub">PNG, JPG, PDF, DOCX</span>
                       <input
                         id="past-notes-file-input"
                         type="file"
-                        accept="image/*"
+                        accept="image/*,.pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         style={{ display: 'none' }}
                         onChange={(e) => {
-                          handleLoadImageFile(e.target.files?.[0]);
+                          handleLoadPastNotesFile(e.target.files?.[0]);
                           e.target.value = '';
                         }}
                       />
                     </label>
                   </div>
+
+                  {docPages.length > 1 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '6px 10px',
+                        borderRadius: 10,
+                        background: 'var(--bg-secondary)',
+                        border: '1px solid var(--separator-subtle)'
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        disabled={docPageIdx <= 0 || processing}
+                        onClick={() => handleSwitchDocPage(docPageIdx - 1)}
+                        aria-label="Previous page"
+                      >
+                        <ChevronLeft size={14} /> Prev
+                      </button>
+                      <span style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--label-primary)' }}>
+                        {docPages[docPageIdx]?.label || `Page ${docPageIdx + 1}`} ({docPageIdx + 1} / {docPages.length})
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        disabled={docPageIdx >= docPages.length - 1 || processing}
+                        onClick={() => handleSwitchDocPage(docPageIdx + 1)}
+                        aria-label="Next page"
+                      >
+                        Next <ChevronRight size={14} />
+                      </button>
+                    </div>
+                  )}
+
+                  {uploadedUrl && (
+                    <button
+                      id="btn-read-past-note-ocr"
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={readingNoteOcr || processing}
+                      onClick={handleReadPastNoteHandwriting}
+                    >
+                      <ScanLine size={14} />
+                      {readingNoteOcr
+                        ? `${readNoteProgress.status || 'Reading…'} ${readNoteProgress.progress}%`
+                        : 'Read Handwritten Text from Note'}
+                    </button>
+                  )}
+
                   <div className="scan-preset-pills">
                     {SCAN_PRESETS.map((p) => (
                       <button
@@ -963,66 +1145,163 @@ export function FontStudio({
                   <OrganicText
                     text={previewSentence}
                     lineIndex={1}
-                    note={{ letterSkew: slantDeg || -4, sizeVariance: 36, jitter: 28, slantVariance: 24, pressureVariance: 22 }}
+                    note={{ letterSkew: slantDeg || -4, sizeVariance: 44, jitter: 46, slantVariance: 42, pressureVariance: 36 }}
                     pxPerMm={3.0}
+                    variantFamilies={previewFamily ? getCustomFontVariantFamilies(previewFamily) : []}
+                    inkColor="var(--label-primary)"
                   />
                 )}
               </div>
             </div>
           </div>
 
-          {/* Interactive Past Notes Crop & Segment Extractor */}
-          {captureMode === 'notes' && uploadedUrl && (
+          {/* Interactive Past Notes Crop, Multi-Page PDF/Word Viewer & Handwriting Reader */}
+          {captureMode === 'notes' && (uploadedUrl || readNoteText) && (
             <div className="folio-card">
               <div className="folio-section">
                 <div className="section-label">
-                  <span>Assign Letters from Your Past Note</span>
+                  <span>
+                    {docName ? `Past Note — ${docName}` : 'Assign Letters from Your Past Note'}
+                  </span>
                   <span style={{ color: 'var(--stamp)', textTransform: 'none', letterSpacing: 0 }}>
                     Target character: <strong>"{selectedChar}"</strong>
                   </span>
                 </div>
-                <p className="helper-note" style={{ marginTop: 0, marginBottom: 10 }}>
-                  Drag a rectangle around any letter on your photo OR click an auto-detected stroke below to assign it to <strong>"{selectedChar}"</strong>.
-                </p>
 
-                <div
-                  className="crop-stage"
-                  onMouseDown={handleCropDown}
-                  onMouseMove={handleCropMove}
-                  onMouseUp={handleCropUp}
-                >
-                  <img ref={noteImgRef} src={uploadedUrl} alt="Uploaded handwritten notes" draggable={false} />
-                  {cropRect && (
+                {uploadedUrl && (
+                  <>
                     <div
-                      className="crop-rect"
                       style={{
-                        left: `${cropRect.x * 100}%`,
-                        top: `${cropRect.y * 100}%`,
-                        width: `${cropRect.w * 100}%`,
-                        height: `${cropRect.h * 100}%`
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        marginBottom: 10
+                      }}
+                    >
+                      <p className="helper-note" style={{ margin: 0 }}>
+                        Drag a rectangle around any letter OR click an auto-detected stroke below to assign it to <strong>"{selectedChar}"</strong>.
+                      </p>
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        disabled={readingNoteOcr || processing}
+                        onClick={handleReadPastNoteHandwriting}
+                      >
+                        <ScanLine size={13} />
+                        {readingNoteOcr ? `Reading ${readNoteProgress.progress}%` : 'Read Handwritten Note'}
+                      </button>
+                    </div>
+
+                    <div
+                      className="crop-stage"
+                      onMouseDown={handleCropDown}
+                      onMouseMove={handleCropMove}
+                      onMouseUp={handleCropUp}
+                    >
+                      <img ref={noteImgRef} src={uploadedUrl} alt="Uploaded handwritten notes" draggable={false} />
+                      {cropRect && (
+                        <div
+                          className="crop-rect"
+                          style={{
+                            left: `${cropRect.x * 100}%`,
+                            top: `${cropRect.y * 100}%`,
+                            width: `${cropRect.w * 100}%`,
+                            height: `${cropRect.h * 100}%`
+                          }}
+                        />
+                      )}
+                    </div>
+
+                    {segments.length > 0 && (
+                      <div style={{ marginTop: 12 }}>
+                        <div className="helper-note" style={{ marginBottom: 6 }}>
+                          Auto-detected letter candidates ({segments.length}):
+                        </div>
+                        <div className="segment-strip">
+                          {segments.map((seg) => (
+                            <button
+                              key={seg.id}
+                              type="button"
+                              className={`segment-thumb ${activeSegmentId === seg.id ? 'active' : ''}`}
+                              onClick={() => handleAssignSegment(seg)}
+                              title={`Assign to "${selectedChar}"`}
+                            >
+                              <img src={seg.previewUrl} alt="Detected stroke" />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {readNoteText && (
+                  <div
+                    style={{
+                      marginTop: uploadedUrl ? 14 : 0,
+                      paddingTop: uploadedUrl ? 12 : 0,
+                      borderTop: uploadedUrl ? '1px solid var(--separator-subtle)' : 'none',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        flexWrap: 'wrap'
+                      }}
+                    >
+                      <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--label-primary)' }}>
+                        Recognized Text
+                        {readNoteConfidence !== null ? ` (${readNoteConfidence}% match)` : ''}
+                      </span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          onClick={() => {
+                            const sample = sanitizePaperText(readNoteText.replace(/\s+/g, ' ').trim(), 240);
+                            if (sample) {
+                              setPreviewSentence(sample);
+                              onNotify('Loaded recognized handwritten text into Live Font Preview.');
+                            }
+                          }}
+                        >
+                          Test in Font Preview
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-xs"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(readNoteText).then(
+                              () => onNotify('Copied recognized text to clipboard.'),
+                              () => onNotify('Could not copy text.', true)
+                            );
+                          }}
+                        >
+                          Copy Text
+                        </button>
+                      </div>
+                    </div>
+                    <textarea
+                      className="input"
+                      rows={4}
+                      value={readNoteText}
+                      onChange={(e) => setReadNoteText(e.target.value)}
+                      style={{
+                        width: '100%',
+                        resize: 'vertical',
+                        fontFamily: 'inherit',
+                        fontSize: '0.84rem',
+                        lineHeight: 1.45
                       }}
                     />
-                  )}
-                </div>
-
-                {segments.length > 0 && (
-                  <div style={{ marginTop: 12 }}>
-                    <div className="helper-note" style={{ marginBottom: 6 }}>
-                      Auto-detected letter candidates ({segments.length}):
-                    </div>
-                    <div className="segment-strip">
-                      {segments.map((seg) => (
-                        <button
-                          key={seg.id}
-                          type="button"
-                          className={`segment-thumb ${activeSegmentId === seg.id ? 'active' : ''}`}
-                          onClick={() => handleAssignSegment(seg)}
-                          title={`Assign to "${selectedChar}"`}
-                        >
-                          <img src={seg.previewUrl} alt="Detected stroke" />
-                        </button>
-                      ))}
-                    </div>
                   </div>
                 )}
               </div>
