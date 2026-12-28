@@ -25,6 +25,9 @@ app.use(
         res.setHeader('Cache-Control', 'no-cache');
       } else if (filePath.endsWith('.mjs')) {
         res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+      } else if (filePath.endsWith('.wasm')) {
+        res.setHeader('Content-Type', 'application/wasm');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
       }
     }
   })

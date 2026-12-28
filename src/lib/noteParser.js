@@ -1,105 +1,334 @@
-import { createWorker } from 'tesseract.js';
+import { createWorker, PSM } from 'tesseract.js';
+import { preprocessPageForOcr } from './handwritingPreprocess.js';
+
+const TESSERACT_BEST_LANG_PATH =
+  'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0_best_int';
+const OCR_CHAR_BLACKLIST = '£€¥¢§©®™¦~^\\`{}[]«»<>¬°±µ¶|';
+
+let trocrPipelinePromise = null;
 
 /**
- * Preprocess an uploaded image (photo of whiteboard, printed handout, or handwritten notes)
- * to boost contrast and normalize lighting before OCR.
+ * Lazy-load and cache Microsoft TrOCR (handwriting-trained Vision Transformer)
+ * entirely in the browser via ONNX WebAssembly — zero API key required.
  */
-async function preprocessImageForOcr(fileOrUrl) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      const maxDim = 1800;
-      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-      const w = Math.round(img.naturalWidth * scale);
-      const h = Math.round(img.naturalHeight * scale);
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0, w, h);
-
-      const imageData = ctx.getImageData(0, 0, w, h);
-      const d = imageData.data;
-
-      // Estimate 90th-percentile paper luminance so yellow pads & dim scans normalize cleanly
-      const lums = [];
-      for (let i = 0; i < d.length; i += 16) {
-        lums.push(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+async function getHandwritingPipeline(onProgress) {
+  if (!trocrPipelinePromise) {
+    trocrPipelinePromise = (async () => {
+      const { pipeline, env } = await import('@huggingface/transformers');
+      env.allowLocalModels = false;
+      env.useBrowserCache = true;
+      if (env.backends?.onnx?.wasm) {
+        env.backends.onnx.wasm.numThreads = 1;
       }
-      lums.sort((a, b) => a - b);
-      const paperWhite = Math.max(135, lums[Math.floor(lums.length * 0.9)] || 225);
 
-      // Normalize paper tint to crisp white, suppress only faint ruled lines, and darken ink strokes
-      for (let i = 0; i < d.length; i += 4) {
-        const r = d[i];
-        const g = d[i + 1];
-        const b = d[i + 2];
-        // Suppress only very light cyan/blue ruling lines while preserving blue ballpen handwriting
-        if (b > r + 16 && b > 175 && g > 165 && r > 120) {
-          d[i] = d[i + 1] = d[i + 2] = 255;
-          continue;
+      return pipeline('image-to-text', 'Xenova/trocr-small-handwritten', {
+        dtype: 'q8',
+        progress_callback: (info) => {
+          if (!info) return;
+          if (info.status === 'progress' && typeof info.progress === 'number') {
+            const pct = Math.min(28, Math.max(8, Math.round(8 + (info.progress / 100) * 20)));
+            onProgress?.({
+              status: `Loading Handwriting AI (${Math.round(info.progress)}%)…`,
+              progress: pct
+            });
+          } else if (info.status === 'initiate') {
+            onProgress?.({ status: 'Loading Handwriting AI model…', progress: 10 });
+          }
         }
-        let lum = (0.299 * r + 0.587 * g + 0.114 * b) * (248 / paperWhite);
-        lum = Math.max(0, Math.min(255, (lum - 148) * 1.65 + 158));
-        d[i] = d[i + 1] = d[i + 2] = lum;
-      }
-      ctx.putImageData(imageData, 0, 0);
-      resolve(canvas.toDataURL('image/png'));
-    };
-    img.onerror = reject;
-
-    if (typeof fileOrUrl === 'string') {
-      img.src = fileOrUrl;
-    } else {
-      const reader = new FileReader();
-      reader.onload = () => {
-        img.src = reader.result;
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(fileOrUrl);
-    }
-  });
+      });
+    })().catch((err) => {
+      trocrPipelinePromise = null;
+      throw err;
+    });
+  }
+  return trocrPipelinePromise;
 }
 
 /**
- * Run in-browser OCR using Tesseract.js with real-time progress reporting.
+ * Clean a single decoded TrOCR chunk: remove repetitive hallucination loops
+ * and stray IAM-style punctuation artifacts while preserving genuine punctuation.
  */
-export async function runNoteOcr(fileOrUrl, onProgress) {
-  onProgress?.({ status: 'Enhancing page contrast…', progress: 8 });
-  const processedUrl = await preprocessImageForOcr(fileOrUrl);
+function sanitizeTrocrChunk(raw, isLastChunkInLine) {
+  let s = (raw || '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s'"`.,;:|\\/_-]+(?=[A-Za-z0-9(])/, (m) => (m.includes('(') ? '(' : ''))
+    .trim();
 
-  onProgress?.({ status: 'Loading OCR recognition engine…', progress: 18 });
+  // Strip degenerate repetition loops (e.g. "the the the the" or "1 1 1 1")
+  s = s.replace(/\b(\w+)(?:\s+\1){3,}\b/gi, '$1');
+
+  // TrOCR often appends a stray period on mid-line chunks; trim if mid-line
+  if (!isLastChunkInLine && s.endsWith('.') && !/\b(?:Mr|Mrs|Ms|Dr|No|St|Jr|Sr|vs|etc|Fig|Eq)\.$/i.test(s)) {
+    s = s.slice(0, -1).trim();
+  }
+
+  // Drop lone noise characters from tiny paper smudges
+  if (s.length === 1 && !/^[A-Za-z0-9]$/.test(s)) return '';
+  if (/^[.\-_,;:'"`~*#]+$/.test(s)) return '';
+  return s;
+}
+
+/**
+ * Re-order segmented lines so contiguous 2-column blocks read down Column 1
+ * and then down Column 2 (natural reading order for study notes).
+ */
+function assembleDecodedLines(decodedEntries) {
+  const out = [];
+  let i = 0;
+
+  while (i < decodedEntries.length) {
+    const entry = decodedEntries[i];
+    if (!entry.isTwoColumn) {
+      if (entry.text) out.push(entry.text);
+      i++;
+      continue;
+    }
+
+    // Collect contiguous 2-column rows
+    const leftCol = [];
+    const rightCol = [];
+    while (i < decodedEntries.length && decodedEntries[i].isTwoColumn) {
+      const cur = decodedEntries[i];
+      if (cur.text) {
+        if (cur.column === 0) leftCol.push(cur.text);
+        else rightCol.push(cur.text);
+      }
+      i++;
+    }
+    if (leftCol.length) out.push(...leftCol);
+    if (leftCol.length && rightCol.length) out.push('');
+    if (rightCol.length) out.push(...rightCol);
+  }
+
+  return cleanOcrArtifacts(out.join('\n'));
+}
+
+/**
+ * Compute an honest capture-quality percentage for neural handwriting recognition
+ * based on ink-line capture rate and word-level lexical cleanliness.
+ */
+function estimateHandwritingCaptureScore(text, decodedLineCount, totalDetectedLines) {
+  const words = (text || '')
+    .split(/\s+/)
+    .map((w) => w.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''))
+    .filter(Boolean);
+
+  if (words.length === 0 || totalDetectedLines === 0) return 0;
+
+  let cleanWords = 0;
+  for (const w of words) {
+    // Valid readable word: letters/hyphens/apostrophes, pure number, or common alphanumeric code
+    const isCleanAlpha = /^[A-Za-z][A-Za-z'-]*$/.test(w);
+    const isNumber = /^\d+(?:[.,:/-]\d+)*%?$/.test(w);
+    const hasWeirdMidCaps = /[a-z][A-Z][a-z]/.test(w);
+    if ((isCleanAlpha && !hasWeirdMidCaps) || isNumber) {
+      cleanWords++;
+    }
+  }
+
+  const wordCoherence = cleanWords / words.length;
+  const lineCoverage = Math.min(1, decodedLineCount / Math.max(1, totalDetectedLines));
+  const blended = wordCoherence * 0.65 + lineCoverage * 0.35;
+  return Math.max(15, Math.min(98, Math.round(blended * 100)));
+}
+
+/**
+ * Upgraded Tesseract 4.0.0_best_int recognition on cleaned, deskewed, line-removed canvas.
+ */
+async function runUpgradedTesseract(prep, onProgress, baseProgress = 20) {
+  onProgress?.({ status: 'Loading high-accuracy OCR engine…', progress: baseProgress });
   const worker = await createWorker('eng', 1, {
+    langPath: TESSERACT_BEST_LANG_PATH,
     logger: (m) => {
       if (m.status === 'recognizing text') {
+        const span = 95 - baseProgress;
         onProgress?.({
           status: 'Reading text from page…',
-          progress: Math.round(25 + (m.progress || 0) * 70)
+          progress: Math.round(baseProgress + (m.progress || 0) * span)
         });
       }
     }
   });
 
   try {
-    const result = await worker.recognize(processedUrl);
-    onProgress?.({ status: 'Cleaning recognized text…', progress: 98 });
-    const cleaned = cleanOcrArtifacts(result?.data?.text || '');
-    onProgress?.({ status: 'Done', progress: 100 });
+    await worker.setParameters({
+      tessedit_pageseg_mode: PSM.SINGLE_BLOCK,
+      user_defined_dpi: '300',
+      preserve_interword_spaces: '1',
+      tessedit_char_blacklist: OCR_CHAR_BLACKLIST
+    });
+
+    const fullResult = await worker.recognize(prep.cleanedDataUrl);
+    const fullText = cleanOcrArtifacts(fullResult?.data?.text || '');
+    const fullConf = Math.round(fullResult?.data?.confidence || 0);
+
+    // If full-page confidence is low and we have clean segmented lines, retry line-by-line
+    if (fullConf < 68 && prep.lines.length >= 2 && prep.lines.length <= 45) {
+      await worker.setParameters({
+        tessedit_pageseg_mode: PSM.SINGLE_LINE,
+        user_defined_dpi: '300',
+        tessedit_char_blacklist: OCR_CHAR_BLACKLIST
+      });
+
+      const decodedEntries = [];
+      let confSum = 0;
+      let confCount = 0;
+
+      for (let i = 0; i < prep.lines.length; i++) {
+        const line = prep.lines[i];
+        const parts = [];
+        for (const ch of line.chunks) {
+          const r = await worker.recognize(ch.dataUrl);
+          const t = (r?.data?.text || '').replace(/\s+/g, ' ').trim();
+          const c = r?.data?.confidence || 0;
+          if (t && c >= 22) {
+            parts.push(t);
+            confSum += c;
+            confCount++;
+          }
+        }
+        decodedEntries.push({
+          isTwoColumn: line.isTwoColumn,
+          column: line.column,
+          text: parts.join(' ').trim()
+        });
+        onProgress?.({
+          status: `Refining line ${i + 1} of ${prep.lines.length}…`,
+          progress: Math.round(55 + ((i + 1) / prep.lines.length) * 40),
+          partialText: assembleDecodedLines(decodedEntries)
+        });
+      }
+
+      const lineText = assembleDecodedLines(decodedEntries);
+      const lineConf = confCount > 0 ? Math.round(confSum / confCount) : 0;
+      if (lineText && (lineConf >= fullConf || lineText.length > fullText.length * 1.15)) {
+        return {
+          rawText: lineText,
+          confidence: lineConf,
+          engine: 'tesseract-line'
+        };
+      }
+    }
+
     return {
-      rawText: cleaned,
-      confidence: Math.round(result?.data?.confidence || 0)
+      rawText: fullText,
+      confidence: fullConf,
+      engine: 'tesseract-best'
     };
   } finally {
     await worker.terminate();
   }
 }
 
+/**
+ * Run in-browser OCR with dedicated Handwriting AI (Microsoft TrOCR) + line segmentation,
+ * or Fast Printed OCR (Upgraded Tesseract 4.0.0_best_int).
+ *
+ * @param {File|string} fileOrUrl
+ * @param {(p: {status: string, progress: number, partialText?: string}) => void} onProgress
+ * @param {{ mode?: 'handwriting' | 'printed' | 'auto' }} options
+ */
+export async function runNoteOcr(fileOrUrl, onProgress, options = {}) {
+  const mode = options.mode || 'handwriting';
+
+  onProgress?.({
+    status: 'Cleaning ruled lines, deskewing & detecting handwriting lines…',
+    progress: 5
+  });
+  const prep = await preprocessPageForOcr(fileOrUrl);
+
+  // Fast printed path (typed handouts, textbook scans, crisp slides)
+  if (mode === 'printed') {
+    const res = await runUpgradedTesseract(prep, onProgress, 18);
+    onProgress?.({ status: 'Done', progress: 100 });
+    return res;
+  }
+
+  // Dedicated Neural Handwriting AI path (Microsoft TrOCR-small-handwritten)
+  if (prep.lines.length > 0) {
+    try {
+      const ocrPipe = await getHandwritingPipeline(onProgress);
+
+      const totalChunks = prep.lines.reduce((acc, l) => acc + l.chunks.length, 0);
+      let doneChunks = 0;
+      let decodedLinesCount = 0;
+      const decodedEntries = [];
+
+      for (let li = 0; li < prep.lines.length; li++) {
+        const line = prep.lines[li];
+        const parts = [];
+
+        for (let ci = 0; ci < line.chunks.length; ci++) {
+          const ch = line.chunks[ci];
+          const isLast = ci === line.chunks.length - 1;
+          const out = await ocrPipe(ch.dataUrl, { max_new_tokens: 64 });
+          const rawChunk = Array.isArray(out)
+            ? out[0]?.generated_text || ''
+            : out?.generated_text || '';
+          const cleanedChunk = sanitizeTrocrChunk(rawChunk, isLast);
+          if (cleanedChunk) parts.push(cleanedChunk);
+
+          doneChunks++;
+          const pct = Math.min(97, Math.round(30 + (doneChunks / Math.max(1, totalChunks)) * 67));
+          onProgress?.({
+            status: `Reading handwritten line ${li + 1} of ${prep.lines.length}…`,
+            progress: pct,
+            partialText: assembleDecodedLines([
+              ...decodedEntries,
+              {
+                isTwoColumn: line.isTwoColumn,
+                column: line.column,
+                text: parts.join(' ').trim()
+              }
+            ])
+          });
+        }
+
+        const lineText = parts.join(' ').trim();
+        if (lineText) decodedLinesCount++;
+        decodedEntries.push({
+          isTwoColumn: line.isTwoColumn,
+          column: line.column,
+          text: lineText
+        });
+      }
+
+      const finalText = assembleDecodedLines(decodedEntries);
+      if (finalText.length >= 4) {
+        const confidence = estimateHandwritingCaptureScore(
+          finalText,
+          decodedLinesCount,
+          prep.lines.length
+        );
+        onProgress?.({ status: 'Done', progress: 100 });
+        return {
+          rawText: finalText,
+          confidence,
+          engine: 'handwriting-ai',
+          linesDetected: prep.lines.length
+        };
+      }
+    } catch (aiErr) {
+      console.warn('Handwriting AI unavailable, falling back to high-accuracy OCR:', aiErr);
+      onProgress?.({
+        status: 'Switching to offline OCR engine…',
+        progress: 22
+      });
+    }
+  }
+
+  // Seamless fallback if TrOCR cannot load (e.g. offline without cache) or 0 lines segmented
+  const fallback = await runUpgradedTesseract(prep, onProgress, 25);
+  onProgress?.({ status: 'Done', progress: 100 });
+  return fallback;
+}
+
 export function cleanOcrArtifacts(text) {
   return (text || '')
     .replace(/\r\n/g, '\n')
     .replace(/(\w)-\n(\w)/g, '$1$2')
-    .replace(/[|¦]{2,}/g, '')
+    .replace(/[£€¥¢§©®™¦~^\\`{}[\]«»<>¬°±µ¶|]+/g, '')
+    .replace(/\b([A-Za-z])([A-Z]{1,2})([a-z]{2,})\b/g, (_, a, b, c) => `${a}${b.toLowerCase()}${c}`)
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

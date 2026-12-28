@@ -53,7 +53,7 @@ function uint8ToBase64(bytes) {
  * Render pages of a PDF (including scanned handwritten notes) to crisp PNG data URLs
  * and also extract any embedded text layer.
  */
-async function readPdfDocument(file, { maxPages = 8, scale = 2.0, onProgress } = {}) {
+async function readPdfDocument(file, { maxPages = 8, scale = 2.8, onProgress } = {}) {
   onProgress?.({ status: 'Opening PDF document…', progress: 8 });
   const arrayBuffer = await file.arrayBuffer();
   const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });

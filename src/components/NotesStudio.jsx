@@ -656,7 +656,7 @@ export function NotesStudio({
         const doc = await extractDocumentPages(file, {
           maxPages: 6,
           maxImages: 6,
-          scale: 2.0,
+          scale: 2.8,
           onProgress: (prog) => setOcrState((prev) => ({ ...prev, ...prog, running: true }))
         });
 
@@ -683,15 +683,22 @@ export function NotesStudio({
               progress: Math.round(35 + (i / ocrLimit) * 58),
               confidence: null
             });
-            const res = await runNoteOcr(pg.dataUrl, (prog) => {
-              const pageFrac = (prog.progress || 0) / 100;
-              setOcrState({
-                running: true,
-                status: `Reading handwriting (${pg.label} of ${ocrLimit})…`,
-                progress: Math.round(35 + ((i + pageFrac) / ocrLimit) * 60),
-                confidence: null
-              });
-            });
+            const res = await runNoteOcr(
+              pg.dataUrl,
+              (prog) => {
+                const pageFrac = (prog.progress || 0) / 100;
+                setOcrState({
+                  running: true,
+                  status: prog.status || `Reading handwriting (${pg.label} of ${ocrLimit})…`,
+                  progress: Math.round(35 + ((i + pageFrac) / ocrLimit) * 60),
+                  confidence: null
+                });
+                if (prog.partialText) {
+                  setScanRaw(sanitizePaperText([...chunks, prog.partialText].join('\n\n'), LIMITS.SCAN_TEXT_MAX));
+                }
+              },
+              { mode: 'handwriting' }
+            );
             if (res.rawText && res.rawText.trim()) {
               chunks.push(res.rawText.trim());
               confSum += res.confidence || 0;
@@ -718,7 +725,7 @@ export function NotesStudio({
         setScanParsed(formatted);
         setOcrState({ running: false, status: 'Done', progress: 100, confidence: avgConf });
         onNotify?.(
-          `Read ${countWords(formatted)} words from ${kind === 'pdf' ? 'PDF' : 'Word document'}${avgConf ? ` (${avgConf}% handwriting OCR)` : ''}.`
+          `Read ${countWords(formatted)} words from ${kind === 'pdf' ? 'PDF' : 'Word document'}${avgConf ? ` (${avgConf}% capture)` : ''}.`
         );
       } catch (err) {
         setOcrState({ running: false, status: 'Read failed', progress: 0, confidence: null });
@@ -729,8 +736,15 @@ export function NotesStudio({
 
     setOcrState({ running: true, status: 'Enhancing photo…', progress: 8, confidence: null });
     try {
-      const result = await runNoteOcr(file, (prog) =>
-        setOcrState((prev) => ({ ...prev, ...prog, running: true }))
+      const result = await runNoteOcr(
+        file,
+        (prog) => {
+          setOcrState((prev) => ({ ...prev, ...prog, running: true }));
+          if (prog.partialText) {
+            setScanRaw(sanitizePaperText(prog.partialText, LIMITS.SCAN_TEXT_MAX));
+          }
+        },
+        { mode: 'handwriting' }
       );
       if (!result.rawText.trim()) {
         setOcrState({ running: false, status: 'No text detected', progress: 100, confidence: 0 });

@@ -123,6 +123,7 @@ export function FontStudio({
   const [readNoteProgress, setReadNoteProgress] = useState({ status: '', progress: 0 });
   const [readNoteText, setReadNoteText] = useState('');
   const [readNoteConfidence, setReadNoteConfidence] = useState(null);
+  const [ocrMode, setOcrMode] = useState('handwriting'); // 'handwriting' | 'printed'
 
   // Interactive manual crop on past notes image
   const [cropStart, setCropStart] = useState(null);
@@ -278,7 +279,7 @@ export function FontStudio({
       const result = await extractDocumentPages(file, {
         maxPages: 8,
         maxImages: 10,
-        scale: 2.0,
+        scale: 2.8,
         onProgress: (p) => setDocLoadingStatus(p?.status || 'Reading…')
       });
 
@@ -327,18 +328,26 @@ export function FontStudio({
   const handleReadPastNoteHandwriting = async () => {
     if (!uploadedUrl || readingNoteOcr) return;
     setReadingNoteOcr(true);
-    setReadNoteProgress({ status: 'Preparing handwritten page…', progress: 6 });
+    setReadNoteConfidence(null);
+    setReadNoteProgress({ status: 'Cleaning ruled lines & detecting text…', progress: 5 });
     try {
-      const { rawText, confidence } = await runNoteOcr(uploadedUrl, (p) => {
-        setReadNoteProgress(p);
-      });
+      const { rawText, confidence } = await runNoteOcr(
+        uploadedUrl,
+        (p) => {
+          setReadNoteProgress(p);
+          if (p.partialText) {
+            setReadNoteText(p.partialText);
+          }
+        },
+        { mode: ocrMode }
+      );
       const finalText = rawText || docExtractedText || '';
       setReadNoteText(finalText);
       setReadNoteConfidence(rawText ? confidence : null);
       if (finalText) {
         onNotify(
           rawText
-            ? `Read handwritten note (${confidence}% confidence).`
+            ? `Read handwritten note (${confidence}% capture).`
             : 'Extracted text from document layer.'
         );
       } else {
@@ -601,7 +610,7 @@ export function FontStudio({
   };
 
   return (
-    <div>
+    <div style={{ paddingBottom: 112 }}>
       <div className="workspace-header">
         <div>
           <h1 className="workspace-title">Handwriting Font Studio</h1>
@@ -923,18 +932,60 @@ export function FontStudio({
                   )}
 
                   {uploadedUrl && (
-                    <button
-                      id="btn-read-past-note-ocr"
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={readingNoteOcr || processing}
-                      onClick={handleReadPastNoteHandwriting}
-                    >
-                      <ScanLine size={14} />
-                      {readingNoteOcr
-                        ? `${readNoteProgress.status || 'Reading…'} ${readNoteProgress.progress}%`
-                        : 'Read Handwritten Text from Note'}
-                    </button>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div className="segmented" style={{ width: '100%' }}>
+                        <button
+                          type="button"
+                          style={{ flex: 1, fontSize: '0.74rem' }}
+                          className={ocrMode === 'handwriting' ? 'active' : ''}
+                          disabled={readingNoteOcr}
+                          onClick={() => setOcrMode('handwriting')}
+                        >
+                          Handwriting AI
+                        </button>
+                        <button
+                          type="button"
+                          style={{ flex: 1, fontSize: '0.74rem' }}
+                          className={ocrMode === 'printed' ? 'active' : ''}
+                          disabled={readingNoteOcr}
+                          onClick={() => setOcrMode('printed')}
+                        >
+                          Printed Text
+                        </button>
+                      </div>
+                      <button
+                        id="btn-read-past-note-ocr"
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        disabled={readingNoteOcr || processing}
+                        onClick={handleReadPastNoteHandwriting}
+                      >
+                        <ScanLine size={14} />
+                        {readingNoteOcr
+                          ? `${readNoteProgress.status || 'Reading…'} ${readNoteProgress.progress}%`
+                          : 'Read Handwritten Text from Note'}
+                      </button>
+                      {readingNoteOcr && (
+                        <div
+                          style={{
+                            width: '100%',
+                            height: 4,
+                            borderRadius: 999,
+                            background: 'var(--bg-secondary)',
+                            overflow: 'hidden'
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: `${Math.max(4, Math.min(100, readNoteProgress.progress || 0))}%`,
+                              height: '100%',
+                              background: 'var(--label-primary)',
+                              transition: 'width 180ms ease'
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   <div className="scan-preset-pills">
