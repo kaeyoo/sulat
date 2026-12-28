@@ -74,8 +74,7 @@ import { OrganicText } from './OrganicText.jsx';
 const INSPECTOR_TABS = [
   { id: 'text', label: 'Text', icon: Type },
   { id: 'paper', label: 'Paper', icon: Layers },
-  { id: 'scan', label: 'Scan', icon: ScanLine },
-  { id: 'notes', label: 'Notes', icon: BookOpen }
+  { id: 'scan', label: 'Scan', icon: ScanLine }
 ];
 
 const CANVAS_TOOLS = [
@@ -104,13 +103,10 @@ const SCAN_MODES = [
 
 export function NotesStudio({
   initialInspectorTab = 'text',
+  onBackToHome,
   note,
   onChangeNote,
-  savedNotes,
-  onSelectNote,
-  onNewNote,
   onSaveNote,
-  onDeleteNote,
   savingNote,
   allFonts,
   calibrations,
@@ -381,12 +377,14 @@ export function NotesStudio({
           type: 'callout',
           x: Math.max(10, marginLeftMm + 8),
           y: Math.max(12, marginTopMm + 16),
-          text: 'Double-click to edit',
+          widthMm: 64,
+          fontSizePt: note.fontSizePt || 14,
+          text: 'Type here…',
           color: note.inkColor || '#111111'
         }
       ]);
       setActiveTool('callout');
-      onNotify?.('Dropped draggable text box on paper — drag to move or double-click to edit.');
+      onNotify?.('Added Canva text box — drag anywhere, pull handles to resize, or double-click to edit.');
     }
   };
 
@@ -534,7 +532,35 @@ export function NotesStudio({
   const grainOpacity = paperPreset.isYellowPad ? 0.08 * smudgeOpacity : 0.045 * smudgeOpacity;
 
   return (
-    <div className="studio-viewport-wrap">
+    <div className="studio-viewport-wrap ios-push-enter">
+      {/* iOS Back Bar + Inline Note Title */}
+      <div className="ios-editor-bar">
+        <button
+          id="btn-back-notes"
+          type="button"
+          className="ios-back-btn"
+          onClick={onBackToHome}
+        >
+          <ChevronLeft size={18} strokeWidth={2.2} />
+          <span>Notes</span>
+        </button>
+
+        <div className="ios-editor-title-wrap">
+          <input
+            id="note-title"
+            className={`ios-editor-title-input ${validation.errors.title ? 'input-error' : ''}`}
+            value={note.title}
+            maxLength={LIMITS.NOTE_TITLE_MAX}
+            placeholder="Untitled Note"
+            onChange={(e) => onChangeNote({ ...note, title: e.target.value })}
+          />
+          <span className="ios-editor-meta">
+            {paperPreset.shortName} • {totalLines} lines • {pages.length}{' '}
+            {pages.length === 1 ? 'page' : 'pages'}
+          </span>
+        </div>
+      </div>
+
       {!validation.valid && (
         <div className="validation-banner" role="alert">
           <AlertCircle size={15} />
@@ -543,10 +569,15 @@ export function NotesStudio({
       )}
 
       <div className={`notes-studio-split ${focusMode ? 'focus-mode' : ''}`}>
-        {/* Unified Compact Sticky Apple Inspector (Text | Paper | Scan | Notes) */}
+        {/* Unified Compact Sticky Apple Inspector (Text | Paper | Scan) */}
         {!focusMode && (
           <aside className="studio-inspector folio-card" aria-label="Studio inspector">
-            <div className="inspector-tabbar" role="tablist" aria-label="Studio tools">
+            <div
+              className="inspector-tabbar"
+              style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}
+              role="tablist"
+              aria-label="Studio tools"
+            >
               {INSPECTOR_TABS.map((t) => {
                 const Icon = t.icon;
                 const active = inspectorTab === t.id;
@@ -1400,101 +1431,6 @@ export function NotesStudio({
                 </div>
               )}
 
-              {/* TAB 4: SAVED NOTEBOOK & NOTE TITLE */}
-              {inspectorTab === 'notes' && (
-                <div className="inspector-pane">
-                  <div className="field" style={{ marginBottom: 10 }}>
-                    <label htmlFor="note-title">Current Note Title *</label>
-                    <input
-                      id="note-title"
-                      className={`input ${validation.errors.title ? 'input-error' : ''}`}
-                      value={note.title}
-                      maxLength={LIMITS.NOTE_TITLE_MAX}
-                      placeholder="Lecture title…"
-                      onChange={(e) => onChangeNote({ ...note, title: e.target.value })}
-                    />
-                    {validation.errors.title && (
-                      <span className="field-error">{validation.errors.title}</span>
-                    )}
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
-                    <button
-                      id="btn-new-note"
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      style={{ flex: 1 }}
-                      onClick={() => {
-                        onNewNote();
-                        setUndoStack([]);
-                        setRedoStack([]);
-                        setActivePageIdx(0);
-                      }}
-                    >
-                      <Plus size={14} /> New Note
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        onChangeNote({
-                          ...SAMPLE_LECTURE_NOTE,
-                          id: null,
-                          canvasElements: [],
-                          canvasJson: '[]'
-                        });
-                        setActivePageIdx(0);
-                      }}
-                    >
-                      <Sparkles size={13} /> Sample
-                    </button>
-                  </div>
-
-                  <div className="section-label">
-                    <span>Saved Notebook ({savedNotes.length})</span>
-                  </div>
-
-                  {savedNotes.length === 0 ? (
-                    <p className="helper-note" style={{ margin: 0 }}>
-                      Click <strong>Save</strong> above the paper to sync your notes, sketches, and margins.
-                    </p>
-                  ) : (
-                    <div className="saved-list" style={{ maxHeight: 'none' }}>
-                      {savedNotes.map((item) => (
-                        <div
-                          key={item.id}
-                          className={`saved-item ${note.id === item.id ? 'active' : ''}`}
-                          onClick={() => {
-                            onSelectNote(item);
-                            setUndoStack([]);
-                            setRedoStack([]);
-                            setActivePageIdx(0);
-                          }}
-                        >
-                          <div style={{ minWidth: 0 }}>
-                            <div className="saved-item-title">{item.title || 'Untitled Note'}</div>
-                            <div className="saved-item-meta">
-                              {PAPER_PRESETS[item.paperPreset]?.shortName || 'Pad'} •{' '}
-                              {item.subject || 'General'}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-xs"
-                            title="Delete note"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteNote(item.id);
-                            }}
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           </aside>
         )}
@@ -1992,6 +1928,7 @@ export function NotesStudio({
                 elements={canvasElements}
                 onChangeElements={updateCanvasElements}
                 activeFontFamily={activeFontFamily}
+                noteStyle={noteWithMetrics}
               />
             </div>
           </div>

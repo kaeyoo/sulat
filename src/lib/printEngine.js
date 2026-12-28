@@ -265,7 +265,14 @@ function renderCanvasElementsForPrint(elements, pageIndex, widthMm, heightMm, fo
         return `<g fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"><path d="M ${el.x1} ${el.y1} L ${el.x2} ${el.y2}" /><path d="M ${ax1} ${ay1} L ${el.x2} ${el.y2} L ${ax2} ${ay2}" /></g>`;
       }
       if (el.type === 'callout') {
-        return `<text x="${el.x}" y="${el.y + 4}" fill="${color}" font-size="4.4" font-family="${escapeHtml(fontCss)}">${escapeHtml(el.text || '')}</text>`;
+        const fsMm = ((el.fontSizePt || 14) * 0.35278).toFixed(2);
+        const lines = String(el.text || '').split('\n');
+        return lines
+          .map(
+            (ln, idx) =>
+              `<text x="${el.x}" y="${(el.y + Number(fsMm) * (idx + 1) * 1.15).toFixed(2)}" fill="${color}" font-size="${fsMm}" font-family="${escapeHtml(fontCss)}">${escapeHtml(ln)}</text>`
+          )
+          .join('');
       }
       return '';
     })
@@ -609,8 +616,12 @@ export async function exportPageToPng({
       ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
       ctx.stroke();
     } else if (el.type === 'callout') {
-      ctx.font = `${4.4 * dpiScale}px ${fontCss}`;
-      ctx.fillText(el.text || '', el.x * dpiScale, (el.y + 4) * dpiScale);
+      const boxFontPx = (el.fontSizePt || 14) * 0.35278 * dpiScale;
+      ctx.font = `${boxFontPx}px ${fontCss}`;
+      const calloutLines = String(el.text || '').split('\n');
+      calloutLines.forEach((ln, idx) => {
+        ctx.fillText(ln, el.x * dpiScale, el.y * dpiScale + boxFontPx * (idx + 1) * 1.15);
+      });
     }
     ctx.restore();
   }

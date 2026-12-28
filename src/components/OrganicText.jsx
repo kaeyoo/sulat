@@ -2,11 +2,15 @@ import React from 'react';
 import { computeCharTransform } from '../lib/printEngine.js';
 
 /**
- * Reusable organic handwriting text renderer used across ALL paper surfaces
- * (Notes Studio body, inline headers, draggable callouts, Font Studio preview,
- * and Printer Calibration test lines) so inputted letters NEVER render mechanically identical.
+ * Memoized organic handwriting text renderer so dragging/resizing canvas overlays
+ * runs at a silky 120fps without re-rendering hundreds of character spans.
  */
-export function OrganicText({ text, lineIndex = 0, note = {}, pxPerMm = 2.6 }) {
+export const OrganicText = React.memo(function OrganicText({
+  text,
+  lineIndex = 0,
+  note = {},
+  pxPerMm = 2.6
+}) {
   if (!text) return '\u00A0';
   const tokens = String(text).split(/(\s+)/);
   let charCursor = 0;
@@ -41,4 +45,4 @@ export function OrganicText({ text, lineIndex = 0, note = {}, pxPerMm = 2.6 }) {
       </span>
     );
   });
-}
+});

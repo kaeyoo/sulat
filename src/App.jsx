@@ -2,11 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   FileText,
   PenTool,
-  LogIn,
-  LogOut,
-  ExternalLink,
-  Compass,
-  Download
+  Settings,
+  ExternalLink
 } from 'lucide-react';
 import {
   auth,
@@ -32,19 +29,31 @@ import {
   createDefaultCalibration
 } from './lib/paperPresets.js';
 import { registerCustomFontFace } from './lib/fontEngine.js';
-import { SulatLogo } from './components/SulatLogo.jsx';
 import { LaunchSplash } from './components/LaunchSplash.jsx';
 import { OnboardingModal } from './components/OnboardingModal.jsx';
+import { SettingsModal } from './components/SettingsModal.jsx';
+import { NotesHome } from './components/NotesHome.jsx';
 import { NotesStudio } from './components/NotesStudio.jsx';
 import { FontStudio } from './components/FontStudio.jsx';
 
 const ONBOARDING_FLAG_KEY = 'sulat_onboarding_v3_done';
 
+function detectStandaloneApp() {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia?.('(display-mode: standalone)')?.matches ||
+    window.navigator?.standalone === true
+  );
+}
+
 export function App() {
   const [showSplash, setShowSplash] = useState(true);
-  const [activeTab, setActiveTab] = useState('studio'); // 'studio' | 'fonts'
+  const [activeTab, setActiveTab] = useState('notes'); // 'notes' | 'fonts'
+  const [isEditingNote, setIsEditingNote] = useState(false); // false = Apple Notes Home, true = Note Studio
   const [studioInspectorTab, setStudioInspectorTab] = useState('text');
   const [fontStudioMode, setFontStudioMode] = useState('template');
+  const [showSettings, setShowSettings] = useState(false);
+
   const [showOnboarding, setShowOnboarding] = useState(() => {
     try {
       return window.localStorage.getItem(ONBOARDING_FLAG_KEY) !== '1';
@@ -53,16 +62,24 @@ export function App() {
     }
   });
 
+  const [isStandaloneApp, setIsStandaloneApp] = useState(() => detectStandaloneApp());
   const [installPromptEvent, setInstallPromptEvent] = useState(null);
-  const [showInstallModal, setShowInstallModal] = useState(false);
 
   useEffect(() => {
     const onBeforeInstall = (e) => {
       e.preventDefault();
       setInstallPromptEvent(e);
     };
+    const onInstalled = () => {
+      setIsStandaloneApp(true);
+      setInstallPromptEvent(null);
+    };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
   }, []);
 
   const handleInstallPwa = async () => {
@@ -70,16 +87,16 @@ export function App() {
       installPromptEvent.prompt();
       const choice = await installPromptEvent.userChoice;
       if (choice?.outcome === 'accepted') {
+        setIsStandaloneApp(true);
         showToast('Sulat installed to your device.');
       }
       setInstallPromptEvent(null);
       return;
     }
-    setShowInstallModal(true);
+    showToast('To install: use Share → Add to Home Screen on iOS, or Install App in Chrome/Edge.');
   };
 
   const [user, setUser] = useState(null);
-  const [authReady, setAuthReady] = useState(false);
   const [authBanner, setAuthBanner] = useState(null);
 
   const [savedNotes, setSavedNotes] = useState([]);
@@ -132,7 +149,6 @@ export function App() {
     const unsubAuth = onAuthStateChanged(auth, (nextUser) => {
       cleanupSubs();
       setUser(nextUser);
-      setAuthReady(true);
 
       if (!nextUser) {
         setSavedNotes([]);
@@ -232,12 +248,13 @@ export function App() {
       setActiveTab('fonts');
     } else if (startPath === 'calibration') {
       setStudioInspectorTab('paper');
-      setActiveTab('studio');
+      setActiveTab('notes');
+      setIsEditingNote(true);
     } else {
-      setStudioInspectorTab('text');
-      setActiveTab('studio');
+      setActiveTab('notes');
+      setIsEditingNote(false);
     }
-    showToast('Sulat is ready for your paper format.');
+    showToast('Sulat is ready.');
   };
 
   const ensureSignedIn = async () => {
@@ -270,6 +287,57 @@ export function App() {
     showToast('Signed out.');
   };
 
+  const handleCreateNewNote = () => {
+    const today = new Date().toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric'
+    });
+    const presetId = currentCalibration?.paperPreset || 'yellow_legal';
+    const cal = createDefaultCalibration(presetId);
+    setCurrentNote({
+      ...SAMPLE_LECTURE_NOTE,
+      id: null,
+      title: 'Untitled Note',
+      subject: '',
+      studentName: user?.displayName || '',
+      section: '',
+      noteDate: today,
+      content: '',
+      paperPreset: presetId,
+      marginTopMm: cal.marginTopMm,
+      marginBottomMm: cal.marginBottomMm,
+      marginLeftMm: cal.marginLeftMm,
+      marginRightMm: cal.marginRightMm,
+      lineSpacingMm: cal.lineSpacingMm,
+      canvasElements: [],
+      canvasJson: '[]'
+    });
+    setStudioInspectorTab('text');
+    setActiveTab('notes');
+    setIsEditingNote(true);
+  };
+
+  const handleOpenSampleNote = () => {
+    setCurrentNote({
+      ...SAMPLE_LECTURE_NOTE,
+      id: null,
+      canvasElements: [],
+      canvasJson: '[]'
+    });
+    setStudioInspectorTab('text');
+    setActiveTab('notes');
+    setIsEditingNote(true);
+  };
+
+  const handleOpenSavedNote = (n) => {
+    setCurrentNote(n);
+    if (n.calibrationId) handleSelectCalibrationById(n.calibrationId);
+    setStudioInspectorTab('text');
+    setActiveTab('notes');
+    setIsEditingNote(true);
+  };
+
   const handleSaveNote = async (noteOverride = null) => {
     const targetNote = noteOverride || currentNote;
     const activeUser = await ensureSignedIn();
@@ -281,7 +349,7 @@ export function App() {
         calibrationId: currentCalibration?.id || ''
       });
       setCurrentNote(saved);
-      showToast('Note saved to your notebook.');
+      showToast('Note saved.');
     } catch (err) {
       showToast(err?.message || 'Failed to save note.', true);
     } finally {
@@ -293,14 +361,7 @@ export function App() {
     try {
       await deleteNoteDoc(noteId);
       if (currentNote.id === noteId) {
-        setCurrentNote({
-          ...SAMPLE_LECTURE_NOTE,
-          id: null,
-          title: 'Untitled Note',
-          content: '',
-          canvasElements: [],
-          canvasJson: '[]'
-        });
+        setIsEditingNote(false);
       }
       showToast('Note deleted.');
     } catch (err) {
@@ -314,7 +375,7 @@ export function App() {
     setSavingFont(true);
     try {
       const saved = await saveFontDoc(activeUser.uid, fontData);
-      showToast(`Saved custom font "${saved.name}". Ready to use in Studio.`);
+      showToast(`Saved custom font "${saved.name}".`);
       return saved;
     } catch (err) {
       showToast(err?.message || 'Failed to save font.', true);
@@ -391,7 +452,7 @@ export function App() {
     setSavingScan(true);
     try {
       await saveScanDoc(activeUser.uid, scanData);
-      showToast('Scan saved to history.');
+      showToast('Scan saved.');
     } catch (err) {
       showToast(err?.message || 'Failed to save scan.', true);
     } finally {
@@ -408,36 +469,30 @@ export function App() {
     }
   };
 
+  // Native iOS module name in the top-left (no logo clutter!)
+  const moduleTitle =
+    activeTab === 'fonts' ? 'My Font' : isEditingNote ? 'Studio' : 'Notes';
+
   return (
     <div className="app-shell">
       {showSplash && <LaunchSplash onDone={() => setShowSplash(false)} />}
 
+      {/* Ultra-Clean Native iOS Top Bar: Module Name | Segmented Switch | Single Settings Gear */}
       <header className="topbar">
-        <a
-          href="#studio"
-          className="brand-lockup"
-          onClick={(e) => {
-            e.preventDefault();
-            setActiveTab('studio');
-          }}
-        >
-          <SulatLogo size={34} />
-          <div className="brand-wordmark">
-            <span className="brand-name">Sulat</span>
-            <span className="brand-tagline">Handwriting Studio</span>
-          </div>
-        </a>
+        <div className="ios-module-title">{moduleTitle}</div>
 
-        {/* Streamlined 2-Tab Navigation (Studio + My Font — zero redundant modules) */}
-        <nav className="main-nav" aria-label="Primary workspaces">
+        <nav className="main-nav" aria-label="Primary modules">
           <button
-            id="tab-studio"
+            id="tab-notes"
             type="button"
-            className={`nav-tab ${activeTab === 'studio' ? 'active' : ''}`}
-            onClick={() => setActiveTab('studio')}
+            className={`nav-tab ${activeTab === 'notes' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('notes');
+              setIsEditingNote(false);
+            }}
           >
             <FileText size={15} />
-            Studio
+            Notes
             {savedNotes.length > 0 && <span className="nav-badge">{savedNotes.length}</span>}
           </button>
 
@@ -455,62 +510,16 @@ export function App() {
 
         <div className="topbar-actions">
           <button
-            id="btn-install-app"
+            id="btn-open-settings"
             type="button"
-            className="btn btn-sm btn-ghost"
-            onClick={handleInstallPwa}
-            title="Install or download Sulat"
+            className="apple-icon-btn"
+            style={{ width: 34, height: 34, borderRadius: '50%' }}
+            onClick={() => setShowSettings(true)}
+            title="Settings"
+            aria-label="Open Settings"
           >
-            <Download size={14} /> Get App
+            <Settings size={16} />
           </button>
-
-          <button
-            id="btn-open-guide"
-            type="button"
-            className="btn btn-sm btn-ghost"
-            onClick={() => setShowOnboarding(true)}
-            title="Open onboarding guide"
-          >
-            <Compass size={14} /> Guide
-          </button>
-
-          {authReady && user ? (
-            <>
-              <div className="user-chip">
-                {user.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt={user.displayName || 'User'}
-                    className="user-avatar"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <span className="user-avatar">
-                    {(user.displayName || user.email || 'U')[0].toUpperCase()}
-                  </span>
-                )}
-                <span>{user.displayName?.split(' ')[0] || user.email}</span>
-              </div>
-              <button
-                id="btn-signout"
-                type="button"
-                className="btn btn-sm btn-ghost"
-                onClick={handleSignOut}
-                title="Sign out"
-              >
-                <LogOut size={14} /> Sign Out
-              </button>
-            </>
-          ) : (
-            <button
-              id="btn-signin"
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={handleManualSignIn}
-            >
-              <LogIn size={14} /> Sign in
-            </button>
-          )}
         </div>
       </header>
 
@@ -529,28 +538,24 @@ export function App() {
       )}
 
       <main className="workspace">
-        {activeTab === 'studio' && (
+        {activeTab === 'notes' && !isEditingNote && (
+          <NotesHome
+            user={user}
+            notes={savedNotes}
+            onOpenNote={handleOpenSavedNote}
+            onCreateNewNote={handleCreateNewNote}
+            onOpenSampleNote={handleOpenSampleNote}
+            onDeleteNote={handleDeleteNote}
+          />
+        )}
+
+        {activeTab === 'notes' && isEditingNote && (
           <NotesStudio
             initialInspectorTab={studioInspectorTab}
+            onBackToHome={() => setIsEditingNote(false)}
             note={currentNote}
             onChangeNote={setCurrentNote}
-            savedNotes={savedNotes}
-            onSelectNote={(n) => {
-              setCurrentNote(n);
-              if (n.calibrationId) handleSelectCalibrationById(n.calibrationId);
-            }}
-            onNewNote={() =>
-              setCurrentNote({
-                ...SAMPLE_LECTURE_NOTE,
-                id: null,
-                title: 'Untitled Lecture Note',
-                content: '',
-                canvasElements: [],
-                canvasJson: '[]'
-              })
-            }
             onSaveNote={handleSaveNote}
-            onDeleteNote={handleDeleteNote}
             savingNote={savingNote}
             allFonts={allFonts}
             calibrations={savedCalibrations}
@@ -577,8 +582,9 @@ export function App() {
             onDeleteFont={handleDeleteFont}
             onUseFontInNotes={(fontId) => {
               setCurrentNote((prev) => ({ ...prev, fontId }));
-              setActiveTab('studio');
-              showToast('Switched Studio to your custom handwriting font.');
+              setActiveTab('notes');
+              setIsEditingNote(true);
+              showToast('Applied your custom handwriting font.');
             }}
             savingFont={savingFont}
             onNotify={showToast}
@@ -586,7 +592,7 @@ export function App() {
         )}
       </main>
 
-      {/* Clean 2-Tab Mobile iOS HIG Bottom Bar */}
+      {/* Clean 2-Tab Mobile iOS Bottom Bar */}
       <nav
         className="mobile-tabbar"
         style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}
@@ -594,11 +600,14 @@ export function App() {
       >
         <button
           type="button"
-          className={`mobile-tab-btn ${activeTab === 'studio' ? 'active' : ''}`}
-          onClick={() => setActiveTab('studio')}
+          className={`mobile-tab-btn ${activeTab === 'notes' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('notes');
+            setIsEditingNote(false);
+          }}
         >
-          <FileText size={19} strokeWidth={activeTab === 'studio' ? 2.2 : 1.75} />
-          <span>Studio</span>
+          <FileText size={19} strokeWidth={activeTab === 'notes' ? 2.2 : 1.75} />
+          <span>Notes</span>
         </button>
         <button
           type="button"
@@ -614,7 +623,7 @@ export function App() {
         <OnboardingModal
           initialPaperPreset={currentNote.paperPreset}
           user={user}
-          canInstallPwa={Boolean(installPromptEvent)}
+          canInstallPwa={!isStandaloneApp && Boolean(installPromptEvent)}
           onInstallPwa={handleInstallPwa}
           onSignIn={handleManualSignIn}
           onComplete={handleCompleteOnboarding}
@@ -622,61 +631,17 @@ export function App() {
         />
       )}
 
-      {showInstallModal && (
-        <div
-          className="onboarding-backdrop"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setShowInstallModal(false)}
-        >
-          <div className="onboarding-sheet" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
-            <div className="onboarding-body">
-              <div style={{ marginBottom: 12 }}>
-                <SulatLogo size={42} />
-              </div>
-              <div className="onboarding-kicker">Install &amp; Download</div>
-              <h2 className="onboarding-title" style={{ fontSize: '1.35rem' }}>
-                Get Sulat on any device
-              </h2>
-              <p className="onboarding-desc" style={{ marginBottom: 14 }}>
-                Sulat runs as an installable standalone app on iOS, Android, macOS, and Windows — or download the complete source package.
-              </p>
-
-              <div className="onboarding-list" style={{ marginBottom: 16 }}>
-                <div className="onboarding-option" style={{ cursor: 'default' }}>
-                  <div>
-                    <div className="onboarding-option-title">iPhone / iPad (iOS Safari)</div>
-                    <div className="onboarding-option-sub">
-                      Tap <strong>Share</strong> → <strong>Add to Home Screen</strong> for the full iOS launch experience.
-                    </div>
-                  </div>
-                </div>
-                <div className="onboarding-option" style={{ cursor: 'default' }}>
-                  <div>
-                    <div className="onboarding-option-title">Windows / Mac / Android (Chrome &amp; Edge)</div>
-                    <div className="onboarding-option-sub">
-                      Click the <strong>Install App</strong> icon in the address bar to install Sulat natively.
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <a
-                  href="https://github.com/kaeyoo/sulat/archive/refs/heads/main.zip"
-                  className="btn btn-primary"
-                  style={{ flex: 1 }}
-                  download
-                >
-                  <Download size={14} /> Download Source (.zip)
-                </a>
-                <button type="button" className="btn" onClick={() => setShowInstallModal(false)}>
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {showSettings && (
+        <SettingsModal
+          user={user}
+          isStandaloneApp={isStandaloneApp}
+          canInstallPwa={Boolean(installPromptEvent)}
+          onSignIn={handleManualSignIn}
+          onSignOut={handleSignOut}
+          onReplayGuide={() => setShowOnboarding(true)}
+          onInstallPwa={handleInstallPwa}
+          onClose={() => setShowSettings(false)}
+        />
       )}
 
       {toast && (
