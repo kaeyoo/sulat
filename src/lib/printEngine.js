@@ -283,6 +283,8 @@ export function printNotesDocument({
   paperPreset,
   activeFont,
   canvasElements = [],
+  customPaperUrl = null,
+  paperSmudge = 65,
   inkOnly = true
 }) {
   const { pages, linesPerPage } = paginateNoteLines(note, calibration, activeFont);
@@ -297,18 +299,35 @@ export function printNotesDocument({
 
   const fontSizeMm = (note.fontSizePt || 14) * 0.35278 * (activeFont?.sizeMultiplier || 1);
   const wordGapEm = ((note.wordSpacing || 100) / 100) * 0.24;
+  const smudgeOp = Math.max(0, Math.min(1, paperSmudge / 100));
 
   const pagesHtml = pages
     .map((lines, pageIdx) => {
+      const customBgHtml =
+        !inkOnly && customPaperUrl
+          ? `<img src="${customPaperUrl}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:fill;" />`
+          : '';
+
+      const smudgeHtml =
+        !inkOnly && !customPaperUrl && smudgeOp > 0.02
+          ? `<div style="position:absolute;inset:0;opacity:${smudgeOp};background:
+              radial-gradient(ellipse 46% 24% at 78% 72%, rgba(168,142,84,0.16), transparent 72%),
+              radial-gradient(ellipse 32% 18% at 22% 38%, rgba(120,104,72,0.11), transparent 70%),
+              radial-gradient(ellipse 40% 22% at 62% 18%, rgba(140,122,74,0.10), transparent 68%),
+              radial-gradient(circle at 92% 94%, rgba(145,118,62,0.18), transparent 44%),
+              linear-gradient(180deg, rgba(162,130,68,0.14) 0%, transparent 4.5%, transparent 96%, rgba(132,110,64,0.09) 100%);
+            "></div>`
+          : '';
+
       const rulesHtml =
-        !inkOnly && paperPreset.ruled
+        !inkOnly && !customPaperUrl && paperPreset.ruled
           ? Array.from({ length: linesPerPage + 1 }, (_, i) => {
               const top = (calibration.marginTopMm + i * calibration.lineSpacingMm).toFixed(2);
-              return `<div style="position:absolute;left:0;right:0;top:${top}mm;border-top:0.25mm solid #D1D1D6;"></div>`;
+              return `<div style="position:absolute;left:0;right:0;top:${top}mm;border-top:0.25mm solid ${paperPreset.ruleColor};"></div>`;
             }).join('') +
-            `<div style="position:absolute;top:0;bottom:0;left:${calibration.marginLeftMm}mm;border-left:0.35mm solid #8E8E93;"></div>` +
+            `<div style="position:absolute;top:0;bottom:0;left:${calibration.marginLeftMm}mm;border-left:0.35mm solid ${paperPreset.marginRuleColor};"></div>` +
             (paperPreset.doubleMargin
-              ? `<div style="position:absolute;top:0;bottom:0;left:${(calibration.marginLeftMm + 1.4).toFixed(2)}mm;border-left:0.25mm solid #AEAEB2;"></div>`
+              ? `<div style="position:absolute;top:0;bottom:0;left:${(calibration.marginLeftMm + 1.4).toFixed(2)}mm;border-left:0.25mm solid ${paperPreset.marginRuleColor};"></div>`
               : '')
           : '';
 
@@ -345,8 +364,12 @@ export function printNotesDocument({
         fontCss
       );
 
+      const sheetBg = inkOnly ? '#ffffff' : paperPreset.bgColor;
+
       return `
-        <div class="sheet" style="background:#ffffff;">
+        <div class="sheet" style="background:${sheetBg};">
+          ${customBgHtml}
+          ${smudgeHtml}
           ${rulesHtml}
           <div class="ink-layer" style="transform:translate(${calibration.offsetXMm}mm, ${calibration.offsetYMm}mm) scale(${(calibration.scaleX / 100).toFixed(4)}, ${(calibration.scaleY / 100).toFixed(4)}) rotate(${calibration.rotationDeg}deg);">
             ${headerHtml}
@@ -398,9 +421,9 @@ export function printNotesDocument({
 }
 
 /**
- * Export the current page (ruled lines + handwritten text + Excalidraw sketches) as a crisp high-res PNG!
+ * Export the current page (realistic paper + smudges or custom uploaded paper + handwritten text + sketches) as PNG.
  */
-export function exportPageToPng({
+export async function exportPageToPng({
   note,
   calibration,
   paperPreset,
@@ -408,9 +431,11 @@ export function exportPageToPng({
   lines,
   pageIndex,
   linesPerPage,
-  canvasElements = []
+  canvasElements = [],
+  customPaperUrl = null,
+  paperSmudge = 65
 }) {
-  const dpiScale = 6; // 6 px per mm (~152 DPI crisp export)
+  const dpiScale = 6;
   const w = Math.round(calibration.paperWidthMm * dpiScale);
   const h = Math.round(calibration.paperHeightMm * dpiScale);
   const canvas = document.createElement('canvas');
@@ -418,25 +443,63 @@ export function exportPageToPng({
   canvas.height = h;
   const ctx = canvas.getContext('2d');
 
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = paperPreset.bgColor || '#FFFFFF';
   ctx.fillRect(0, 0, w, h);
 
-  if (paperPreset.ruled) {
-    ctx.strokeStyle = '#D1D1D6';
-    ctx.lineWidth = Math.max(1, 0.25 * dpiScale);
-    for (let i = 0; i <= linesPerPage; i++) {
-      const y = (calibration.marginTopMm + i * calibration.lineSpacingMm) * dpiScale;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
+  if (customPaperUrl) {
+    await new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve();
+      };
+      img.onerror = resolve;
+      img.src = customPaperUrl;
+    });
+  } else {
+    // Organic paper smudges & aged warmth
+    const s = Math.max(0, Math.min(1, paperSmudge / 100));
+    if (s > 0.02) {
+      const smudges = [
+        [w * 0.78, h * 0.72, w * 0.34, `rgba(165, 138, 76, ${0.18 * s})`],
+        [w * 0.24, h * 0.36, w * 0.26, `rgba(115, 100, 68, ${0.12 * s})`],
+        [w * 0.62, h * 0.18, w * 0.28, `rgba(142, 124, 72, ${0.11 * s})`],
+        [w * 0.9, h * 0.92, w * 0.24, `rgba(148, 120, 62, ${0.16 * s})`]
+      ];
+      smudges.forEach(([cx, cy, rad, col]) => {
+        const grad = ctx.createRadialGradient(cx, cy, rad * 0.08, cx, cy, rad);
+        grad.addColorStop(0, col);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      });
     }
-    ctx.strokeStyle = '#8E8E93';
-    ctx.lineWidth = Math.max(1, 0.35 * dpiScale);
-    ctx.beginPath();
-    ctx.moveTo(calibration.marginLeftMm * dpiScale, 0);
-    ctx.lineTo(calibration.marginLeftMm * dpiScale, h);
-    ctx.stroke();
+
+    if (paperPreset.ruled) {
+      ctx.strokeStyle = paperPreset.ruleColor;
+      ctx.lineWidth = Math.max(1, 0.25 * dpiScale);
+      for (let i = 0; i <= linesPerPage; i++) {
+        const y = (calibration.marginTopMm + i * calibration.lineSpacingMm) * dpiScale;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = paperPreset.marginRuleColor;
+      ctx.lineWidth = Math.max(1, 0.35 * dpiScale);
+      ctx.beginPath();
+      ctx.moveTo(calibration.marginLeftMm * dpiScale, 0);
+      ctx.lineTo(calibration.marginLeftMm * dpiScale, h);
+      ctx.stroke();
+      if (paperPreset.doubleMargin) {
+        ctx.lineWidth = Math.max(1, 0.22 * dpiScale);
+        ctx.beginPath();
+        ctx.moveTo((calibration.marginLeftMm + 1.4) * dpiScale, 0);
+        ctx.lineTo((calibration.marginLeftMm + 1.4) * dpiScale, h);
+        ctx.stroke();
+      }
+    }
   }
 
   const fontCss = activeFont?.isCustom

@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   FileText,
   PenTool,
-  ScanLine,
-  Crosshair,
   LogIn,
   LogOut,
   ExternalLink,
@@ -39,14 +37,13 @@ import { LaunchSplash } from './components/LaunchSplash.jsx';
 import { OnboardingModal } from './components/OnboardingModal.jsx';
 import { NotesStudio } from './components/NotesStudio.jsx';
 import { FontStudio } from './components/FontStudio.jsx';
-import { ParsingScanner } from './components/ParsingScanner.jsx';
-import { PrinterCalibration } from './components/PrinterCalibration.jsx';
 
 const ONBOARDING_FLAG_KEY = 'sulat_onboarding_v3_done';
 
 export function App() {
   const [showSplash, setShowSplash] = useState(true);
-  const [activeTab, setActiveTab] = useState('notes');
+  const [activeTab, setActiveTab] = useState('studio'); // 'studio' | 'fonts'
+  const [studioInspectorTab, setStudioInspectorTab] = useState('text');
   const [fontStudioMode, setFontStudioMode] = useState('template');
   const [showOnboarding, setShowOnboarding] = useState(() => {
     try {
@@ -56,7 +53,6 @@ export function App() {
     }
   });
 
-  // PWA install prompt handling
   const [installPromptEvent, setInstallPromptEvent] = useState(null);
   const [showInstallModal, setShowInstallModal] = useState(false);
 
@@ -86,14 +82,12 @@ export function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authBanner, setAuthBanner] = useState(null);
 
-  // Synced Firestore data
   const [savedNotes, setSavedNotes] = useState([]);
   const [savedFonts, setSavedFonts] = useState([]);
   const [savedCalibrations, setSavedCalibrations] = useState([]);
   const [savedScans, setSavedScans] = useState([]);
   const [compiledFontMap, setCompiledFontMap] = useState({});
 
-  // Active working editor states
   const [currentNote, setCurrentNote] = useState({
     ...SAMPLE_LECTURE_NOTE,
     id: null,
@@ -104,7 +98,6 @@ export function App() {
     createDefaultCalibration('yellow_legal')
   );
 
-  // Saving flags & toast notifications
   const [savingNote, setSavingNote] = useState(false);
   const [savingFont, setSavingFont] = useState(false);
   const [savingCalibration, setSavingCalibration] = useState(false);
@@ -150,7 +143,6 @@ export function App() {
       }
 
       setAuthBanner(null);
-
       unsubNotes = subscribeOwnerCollection('notes', nextUser.uid, setSavedNotes);
       unsubFonts = subscribeOwnerCollection('fonts', nextUser.uid, setSavedFonts);
       unsubCals = subscribeOwnerCollection('calibrations', nextUser.uid, setSavedCalibrations);
@@ -163,7 +155,7 @@ export function App() {
     };
   }, []);
 
-  // Dynamically compile & register every saved custom handwriting font into document.fonts
+  // Compile & register every saved custom handwriting font
   useEffect(() => {
     let cancelled = false;
     async function loadSavedFonts() {
@@ -238,13 +230,12 @@ export function App() {
     if (startPath === 'fonts_template') {
       setFontStudioMode('template');
       setActiveTab('fonts');
-    } else if (startPath === 'fonts_notes') {
-      setFontStudioMode('notes');
-      setActiveTab('fonts');
     } else if (startPath === 'calibration') {
-      setActiveTab('calibration');
+      setStudioInspectorTab('paper');
+      setActiveTab('studio');
     } else {
-      setActiveTab('notes');
+      setStudioInspectorTab('text');
+      setActiveTab('studio');
     }
     showToast('Sulat is ready for your paper format.');
   };
@@ -323,7 +314,7 @@ export function App() {
     setSavingFont(true);
     try {
       const saved = await saveFontDoc(activeUser.uid, fontData);
-      showToast(`Saved custom font "${saved.name}". Ready to use in Notes Studio.`);
+      showToast(`Saved custom font "${saved.name}". Ready to use in Studio.`);
       return saved;
     } catch (err) {
       showToast(err?.message || 'Failed to save font.', true);
@@ -345,16 +336,17 @@ export function App() {
     }
   };
 
-  const handleSaveCalibration = async () => {
+  const handleSaveCalibration = async (calOverride = null) => {
+    const targetCal = calOverride || currentCalibration;
     const activeUser = await ensureSignedIn();
     if (!activeUser) return;
     setSavingCalibration(true);
     try {
-      const saved = await saveCalibrationDoc(activeUser.uid, currentCalibration);
+      const saved = await saveCalibrationDoc(activeUser.uid, targetCal);
       setCurrentCalibration(saved);
-      showToast(`Saved printer calibration "${saved.name}".`);
+      showToast(`Saved printer profile "${saved.name}".`);
     } catch (err) {
-      showToast(err?.message || 'Failed to save calibration profile.', true);
+      showToast(err?.message || 'Failed to save printer profile.', true);
     } finally {
       setSavingCalibration(false);
     }
@@ -366,9 +358,9 @@ export function App() {
       if (currentCalibration.id === calId) {
         setCurrentCalibration(createDefaultCalibration('yellow_legal'));
       }
-      showToast('Calibration profile deleted.');
+      showToast('Printer profile deleted.');
     } catch (err) {
-      showToast(err?.message || 'Failed to delete calibration profile.', true);
+      showToast(err?.message || 'Failed to delete printer profile.', true);
     }
   };
 
@@ -399,7 +391,7 @@ export function App() {
     setSavingScan(true);
     try {
       await saveScanDoc(activeUser.uid, scanData);
-      showToast('Parsed scan saved.');
+      showToast('Scan saved to history.');
     } catch (err) {
       showToast(err?.message || 'Failed to save scan.', true);
     } finally {
@@ -416,28 +408,17 @@ export function App() {
     }
   };
 
-  const handleSendScanToNotes = ({ title, content }) => {
-    setCurrentNote((prev) => ({
-      ...prev,
-      id: null,
-      title: title || 'Scanned Lecture Notes',
-      content
-    }));
-    setActiveTab('notes');
-    showToast('Loaded parsed notes into Notes Studio.');
-  };
-
   return (
     <div className="app-shell">
       {showSplash && <LaunchSplash onDone={() => setShowSplash(false)} />}
 
       <header className="topbar">
         <a
-          href="#notes"
+          href="#studio"
           className="brand-lockup"
           onClick={(e) => {
             e.preventDefault();
-            setActiveTab('notes');
+            setActiveTab('studio');
           }}
         >
           <SulatLogo size={34} />
@@ -447,15 +428,16 @@ export function App() {
           </div>
         </a>
 
+        {/* Streamlined 2-Tab Navigation (Studio + My Font — zero redundant modules) */}
         <nav className="main-nav" aria-label="Primary workspaces">
           <button
-            id="tab-notes"
+            id="tab-studio"
             type="button"
-            className={`nav-tab ${activeTab === 'notes' ? 'active' : ''}`}
-            onClick={() => setActiveTab('notes')}
+            className={`nav-tab ${activeTab === 'studio' ? 'active' : ''}`}
+            onClick={() => setActiveTab('studio')}
           >
             <FileText size={15} />
-            Notes
+            Studio
             {savedNotes.length > 0 && <span className="nav-badge">{savedNotes.length}</span>}
           </button>
 
@@ -466,28 +448,8 @@ export function App() {
             onClick={() => setActiveTab('fonts')}
           >
             <PenTool size={15} />
-            Font Studio
+            My Font
             {savedFonts.length > 0 && <span className="nav-badge">{savedFonts.length}</span>}
-          </button>
-
-          <button
-            id="tab-scanner"
-            type="button"
-            className={`nav-tab ${activeTab === 'scanner' ? 'active' : ''}`}
-            onClick={() => setActiveTab('scanner')}
-          >
-            <ScanLine size={15} />
-            Scanner
-          </button>
-
-          <button
-            id="tab-calibration"
-            type="button"
-            className={`nav-tab ${activeTab === 'calibration' ? 'active' : ''}`}
-            onClick={() => setActiveTab('calibration')}
-          >
-            <Crosshair size={15} />
-            Calibration
           </button>
         </nav>
 
@@ -567,8 +529,9 @@ export function App() {
       )}
 
       <main className="workspace">
-        {activeTab === 'notes' && (
+        {activeTab === 'studio' && (
           <NotesStudio
+            initialInspectorTab={studioInspectorTab}
             note={currentNote}
             onChangeNote={setCurrentNote}
             savedNotes={savedNotes}
@@ -592,8 +555,15 @@ export function App() {
             allFonts={allFonts}
             calibrations={savedCalibrations}
             activeCalibration={currentCalibration}
+            onChangeCalibration={setCurrentCalibration}
             onSelectCalibration={handleSelectCalibrationById}
-            onOpenCalibrationTab={() => setActiveTab('calibration')}
+            onSaveCalibration={handleSaveCalibration}
+            onDeleteCalibration={handleDeleteCalibration}
+            savingCalibration={savingCalibration}
+            savedScans={savedScans}
+            onSaveScan={handleSaveScan}
+            onDeleteScan={handleDeleteScan}
+            savingScan={savingScan}
             onOpenFontStudioTab={() => setActiveTab('fonts')}
             onNotify={showToast}
           />
@@ -607,62 +577,28 @@ export function App() {
             onDeleteFont={handleDeleteFont}
             onUseFontInNotes={(fontId) => {
               setCurrentNote((prev) => ({ ...prev, fontId }));
-              setActiveTab('notes');
-              showToast('Switched Notes Studio to your custom handwriting font.');
+              setActiveTab('studio');
+              showToast('Switched Studio to your custom handwriting font.');
             }}
             savingFont={savingFont}
             onNotify={showToast}
           />
         )}
-
-        {activeTab === 'scanner' && (
-          <ParsingScanner
-            savedScans={savedScans}
-            onSaveScan={handleSaveScan}
-            onDeleteScan={handleDeleteScan}
-            onSendToNotes={handleSendScanToNotes}
-            savingScan={savingScan}
-            onNotify={showToast}
-          />
-        )}
-
-        {activeTab === 'calibration' && (
-          <PrinterCalibration
-            calibration={currentCalibration}
-            onChangeCalibration={setCurrentCalibration}
-            savedCalibrations={savedCalibrations}
-            onSelectCalibration={handleSelectCalibrationById}
-            onSaveCalibration={handleSaveCalibration}
-            onDeleteCalibration={handleDeleteCalibration}
-            onApplyToNotes={() => {
-              setCurrentNote((prev) => ({
-                ...prev,
-                paperPreset: currentCalibration.paperPreset,
-                calibrationId: currentCalibration.id || '',
-                marginTopMm: currentCalibration.marginTopMm,
-                marginBottomMm: currentCalibration.marginBottomMm,
-                marginLeftMm: currentCalibration.marginLeftMm,
-                marginRightMm: currentCalibration.marginRightMm,
-                lineSpacingMm: currentCalibration.lineSpacingMm
-              }));
-              setActiveTab('notes');
-              showToast('Calibration & margins applied to Notes Studio.');
-            }}
-            savingCalibration={savingCalibration}
-            onNotify={showToast}
-          />
-        )}
       </main>
 
-      {/* Mobile iOS HIG Frosted Bottom Tab Bar */}
-      <nav className="mobile-tabbar" aria-label="Mobile navigation">
+      {/* Clean 2-Tab Mobile iOS HIG Bottom Bar */}
+      <nav
+        className="mobile-tabbar"
+        style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}
+        aria-label="Mobile navigation"
+      >
         <button
           type="button"
-          className={`mobile-tab-btn ${activeTab === 'notes' ? 'active' : ''}`}
-          onClick={() => setActiveTab('notes')}
+          className={`mobile-tab-btn ${activeTab === 'studio' ? 'active' : ''}`}
+          onClick={() => setActiveTab('studio')}
         >
-          <FileText size={19} strokeWidth={activeTab === 'notes' ? 2.2 : 1.75} />
-          <span>Notes</span>
+          <FileText size={19} strokeWidth={activeTab === 'studio' ? 2.2 : 1.75} />
+          <span>Studio</span>
         </button>
         <button
           type="button"
@@ -670,27 +606,10 @@ export function App() {
           onClick={() => setActiveTab('fonts')}
         >
           <PenTool size={19} strokeWidth={activeTab === 'fonts' ? 2.2 : 1.75} />
-          <span>Fonts</span>
-        </button>
-        <button
-          type="button"
-          className={`mobile-tab-btn ${activeTab === 'scanner' ? 'active' : ''}`}
-          onClick={() => setActiveTab('scanner')}
-        >
-          <ScanLine size={19} strokeWidth={activeTab === 'scanner' ? 2.2 : 1.75} />
-          <span>Scanner</span>
-        </button>
-        <button
-          type="button"
-          className={`mobile-tab-btn ${activeTab === 'calibration' ? 'active' : ''}`}
-          onClick={() => setActiveTab('calibration')}
-        >
-          <Crosshair size={19} strokeWidth={activeTab === 'calibration' ? 2.2 : 1.75} />
-          <span>Calibrate</span>
+          <span>My Font</span>
         </button>
       </nav>
 
-      {/* Proper Full-Screen Animated iOS Onboarding */}
       {!showSplash && showOnboarding && (
         <OnboardingModal
           initialPaperPreset={currentNote.paperPreset}
@@ -703,9 +622,13 @@ export function App() {
         />
       )}
 
-      {/* Install / Download Sulat Modal */}
       {showInstallModal && (
-        <div className="onboarding-backdrop" role="dialog" aria-modal="true" onClick={() => setShowInstallModal(false)}>
+        <div
+          className="onboarding-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setShowInstallModal(false)}
+        >
           <div className="onboarding-sheet" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <div className="onboarding-body">
               <div style={{ marginBottom: 12 }}>
