@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -49,7 +50,8 @@ import {
   AlignRight,
   Underline,
   Strikethrough,
-  List
+  List,
+  Settings
 } from 'lucide-react';
 import {
   PAPER_PRESETS,
@@ -118,6 +120,7 @@ const SCAN_MODES = [
 export function NotesStudio({
   initialInspectorTab = 'text',
   onBackToHome,
+  onOpenSettings,
   note,
   onChangeNote,
   onSaveNote,
@@ -142,6 +145,21 @@ export function NotesStudio({
     if (initialInspectorTab) setInspectorTab(initialInspectorTab);
   }, [initialInspectorTab]);
 
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 980 : false
+  );
+  // On mobile, open directly to the full-width paper first; user taps Text / Paper / Scan to expand cleanly
+  const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia?.('(max-width: 980px)');
+    if (!mq) return undefined;
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
+
   const [showAdvancedRhythm, setShowAdvancedRhythm] = useState(false);
   const [showCalibrationDrawer, setShowCalibrationDrawer] = useState(false);
   const [printMode, setPrintMode] = useState('ink_only'); // 'ink_only' | 'full_paper'
@@ -150,13 +168,21 @@ export function NotesStudio({
   const [zoom, setZoom] = useState(1);
   const [activePageIdx, setActivePageIdx] = useState(0);
   const stageRef = useRef(null);
-  const [stageWidth, setStageWidth] = useState(0);
+  // Pre-compute accurate initial stage width synchronously so frame 1 NEVER snaps or lags!
+  const [stageWidth, setStageWidth] = useState(() => {
+    if (typeof window === 'undefined') return 620;
+    const vw = window.innerWidth;
+    return vw <= 980 ? Math.max(280, vw - 24) : Math.min(920, Math.max(460, vw - 404));
+  });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = stageRef.current;
     if (!el) return undefined;
     const measure = () => {
-      if (el.clientWidth > 0) setStageWidth(el.clientWidth);
+      const next = el.clientWidth;
+      if (next > 0) {
+        setStageWidth((prev) => (Math.abs(prev - next) >= 2 ? next : prev));
+      }
     };
     measure();
     if (typeof ResizeObserver !== 'undefined') {
@@ -712,9 +738,11 @@ export function NotesStudio({
   const smudgeOpacity = Math.max(0, Math.min(1, paperSmudge / 100));
   const grainOpacity = paperPreset.isYellowPad ? 0.55 * smudgeOpacity : 0.35 * smudgeOpacity;
 
+  const showInspectorAside = isMobileViewport ? mobilePanelOpen : !focusMode;
+
   return (
     <div className="studio-viewport-wrap ios-push-enter">
-      {/* iOS Back Bar + Inline Note Title */}
+      {/* Single Clean Apple HIG Top Bar: < Notes | Inline Title | Settings */}
       <div className="ios-editor-bar">
         <button
           id="btn-back-notes"
@@ -743,7 +771,51 @@ export function NotesStudio({
             {pages.length === 1 ? 'page' : 'pages'}
           </span>
         </div>
+
+        {onOpenSettings && (
+          <button
+            id="btn-open-settings"
+            type="button"
+            className="apple-icon-btn ios-header-gear"
+            style={{ flexShrink: 0 }}
+            onClick={onOpenSettings}
+            title="Settings"
+            aria-label="Open Settings"
+          >
+            <Settings size={17} strokeWidth={1.9} />
+          </button>
+        )}
       </div>
+
+      {/* Compact Mobile Settings Strip: Paper shows immediately; tap Text/Paper/Scan to expand or collapse */}
+      {isMobileViewport && (
+        <div className="mobile-inspector-bar" role="tablist" aria-label="Note tools">
+          {INSPECTOR_TABS.map((t) => {
+            const Icon = t.icon;
+            const active = mobilePanelOpen && inspectorTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`mobile-inspector-pill ${active ? 'active' : ''}`}
+                onClick={() => {
+                  if (mobilePanelOpen && inspectorTab === t.id) {
+                    setMobilePanelOpen(false);
+                  } else {
+                    setInspectorTab(t.id);
+                    setMobilePanelOpen(true);
+                  }
+                }}
+              >
+                <Icon size={14} strokeWidth={active ? 2.2 : 1.8} />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {!validation.valid && (
         <div className="validation-banner" role="alert">
@@ -752,34 +824,36 @@ export function NotesStudio({
         </div>
       )}
 
-      <div className={`notes-studio-split ${focusMode ? 'focus-mode' : ''}`}>
+      <div className={`notes-studio-split ${!showInspectorAside ? 'focus-mode' : ''}`}>
         {/* Unified Compact Sticky Apple Inspector (Text | Paper | Scan) */}
-        {!focusMode && (
+        {showInspectorAside && (
           <aside className="studio-inspector folio-card" aria-label="Studio inspector">
-            <div
-              className="inspector-tabbar"
-              style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}
-              role="tablist"
-              aria-label="Studio tools"
-            >
-              {INSPECTOR_TABS.map((t) => {
-                const Icon = t.icon;
-                const active = inspectorTab === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    className={`inspector-tab-btn ${active ? 'active' : ''}`}
-                    onClick={() => setInspectorTab(t.id)}
-                  >
-                    <Icon size={15} strokeWidth={active ? 2.2 : 1.8} />
-                    <span>{t.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            {!isMobileViewport && (
+              <div
+                className="inspector-tabbar"
+                style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}
+                role="tablist"
+                aria-label="Studio tools"
+              >
+                {INSPECTOR_TABS.map((t) => {
+                  const Icon = t.icon;
+                  const active = inspectorTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className={`inspector-tab-btn ${active ? 'active' : ''}`}
+                      onClick={() => setInspectorTab(t.id)}
+                    >
+                      <Icon size={15} strokeWidth={active ? 2.2 : 1.8} />
+                      <span>{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="inspector-scroll-body">
               {/* TAB 1: CLEAN TEXT TOOLS + HANDWRITING STYLE */}
@@ -1803,22 +1877,25 @@ export function NotesStudio({
                 <Eye size={15} />
               </button>
 
-              <button
-                type="button"
-                className={`apple-icon-btn ${focusMode ? 'active' : ''}`}
-                onClick={() => setFocusMode((f) => !f)}
-                title={focusMode ? 'Show sidebar' : 'Focus mode'}
-                aria-label="Toggle focus mode"
-              >
-                {focusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-              </button>
+              {!isMobileViewport && (
+                <button
+                  type="button"
+                  className={`apple-icon-btn ${focusMode ? 'active' : ''}`}
+                  onClick={() => setFocusMode((f) => !f)}
+                  title={focusMode ? 'Show sidebar' : 'Focus mode'}
+                  aria-label="Toggle focus mode"
+                >
+                  {focusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                </button>
+              )}
 
               <button
                 type="button"
-                className={`apple-icon-btn ${inspectorTab === 'paper' && showCalibrationDrawer ? 'active' : ''}`}
+                className={`apple-icon-btn ${inspectorTab === 'paper' && showCalibrationDrawer && showInspectorAside ? 'active' : ''}`}
                 onClick={() => {
                   setFocusMode(false);
                   setInspectorTab('paper');
+                  setMobilePanelOpen(true);
                   setShowCalibrationDrawer(true);
                 }}
                 title="Printer alignment calibration"

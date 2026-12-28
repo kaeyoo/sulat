@@ -993,11 +993,9 @@ input[type='range'] {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
-  background: rgba(17, 17, 17, 0.42);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  animation: fadeIn 0.22s ease;
+  padding: 16px;
+  background: rgba(10, 10, 12, 0.46);
+  animation: fadeIn 0.14s ease-out;
 }
 
 @keyframes fadeIn {
@@ -1014,18 +1012,19 @@ input[type='range'] {
   max-width: 560px;
   background: var(--bg-elevated);
   border-radius: var(--radius-xl);
-  border: 0.5px solid rgba(0, 0, 0, 0.12);
+  border: 0.5px solid var(--separator-strong);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  animation: sheetRise 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+  animation: sheetRise 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes sheetRise {
   from {
     opacity: 0;
-    transform: translateY(16px) scale(0.985);
+    transform: translateY(10px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -1874,15 +1873,15 @@ input[type='range'] {
 
 .studio-inspector {
   position: sticky;
-  top: 74px;
-  max-height: calc(100vh - 92px);
+  top: 16px;
+  max-height: calc(100vh - 32px);
   display: flex;
   flex-direction: column;
 }
 
 .inspector-tabbar {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 3px;
   padding: 6px;
   background: var(--bg-grouped);
@@ -2582,16 +2581,56 @@ input[type='range'] {
   transform: scale(0.95);
 }
 
-/* ===== iOS Editor Push Transition & Back Bar ===== */
+/* ===== Lightweight Instant iOS Editor Enter & Unified Top Bar ===== */
 .ios-push-enter {
-  animation: iosSlideForward 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: fadeIn 0.12s ease-out;
+}
+
+.workspace-editor {
+  padding-top: 12px !important;
+  padding-bottom: 32px !important;
+}
+
+.mobile-inspector-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 5px;
+  margin-bottom: 10px;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  border: 0.5px solid var(--separator);
+  box-shadow: var(--shadow-card);
+}
+
+.mobile-inspector-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--label-secondary);
+  font-family: var(--font-system);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.mobile-inspector-pill.active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
 }
 
 .ios-editor-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 10px;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
 .ios-back-btn {

@@ -633,23 +633,25 @@ export function App() {
     <div className="app-shell">
       {showSplash && <LaunchSplash onDone={() => setShowSplash(false)} />}
 
-      {/* Pure Apple HIG Header: Module Title + Settings (No Divider) */}
-      <header className="topbar">
-        <div className="ios-module-title">{moduleTitle}</div>
+      {/* Pure Apple HIG Header: shown on Notes Home and My Font (hidden inside Note Studio so only < Notes | Title | Settings appears) */}
+      {!(activeTab === 'notes' && isEditingNote) && (
+        <header className="topbar">
+          <div className="ios-module-title">{moduleTitle}</div>
 
-        <div className="topbar-actions">
-          <button
-            id="btn-open-settings"
-            type="button"
-            className="apple-icon-btn ios-header-gear"
-            onClick={() => setShowSettings(true)}
-            title="Settings"
-            aria-label="Open Settings"
-          >
-            <Settings size={17} strokeWidth={1.9} />
-          </button>
-        </div>
-      </header>
+          <div className="topbar-actions">
+            <button
+              id="btn-open-settings"
+              type="button"
+              className="apple-icon-btn ios-header-gear"
+              onClick={() => setShowSettings(true)}
+              title="Settings"
+              aria-label="Open Settings"
+            >
+              <Settings size={17} strokeWidth={1.9} />
+            </button>
+          </div>
+        </header>
+      )}
 
       {authBanner && (
         <div className="status-banner" role="alert">
@@ -665,7 +667,7 @@ export function App() {
         </div>
       )}
 
-      <main className="workspace">
+      <main className={`workspace ${activeTab === 'notes' && isEditingNote ? 'workspace-editor' : ''}`}>
         {activeTab === 'notes' && !isEditingNote && (
           <NotesHome
             user={user}
@@ -681,6 +683,7 @@ export function App() {
           <NotesStudio
             initialInspectorTab={studioInspectorTab}
             onBackToHome={() => setIsEditingNote(false)}
+            onOpenSettings={() => setShowSettings(true)}
             note={currentNote}
             onChangeNote={setCurrentNote}
             onSaveNote={handleSaveNote}
@@ -720,32 +723,34 @@ export function App() {
         )}
       </main>
 
-      {/* Apple HIG Floating iOS Glass Bottom Pill Tab Bar (No Divider) */}
-      <nav className="ios-floating-tabbar" aria-label="Primary navigation">
-        <button
-          id="tab-notes"
-          type="button"
-          className={`ios-float-tab ${activeTab === 'notes' ? 'active' : ''}`}
-          onClick={() => {
-            setActiveTab('notes');
-            setIsEditingNote(false);
-          }}
-        >
-          <FileText size={17} strokeWidth={activeTab === 'notes' ? 2.2 : 1.75} />
-          <span>Notes</span>
-          {savedNotes.length > 0 && <span className="ios-float-badge">{savedNotes.length}</span>}
-        </button>
-        <button
-          id="tab-fonts"
-          type="button"
-          className={`ios-float-tab ${activeTab === 'fonts' ? 'active' : ''}`}
-          onClick={() => setActiveTab('fonts')}
-        >
-          <PenTool size={17} strokeWidth={activeTab === 'fonts' ? 2.2 : 1.75} />
-          <span>My Font</span>
-          {savedFonts.length > 0 && <span className="ios-float-badge">{savedFonts.length}</span>}
-        </button>
-      </nav>
+      {/* Apple HIG Floating iOS Glass Bottom Pill Tab Bar (hidden while editing a note so paper & tools stay unobstructed) */}
+      {!(activeTab === 'notes' && isEditingNote) && (
+        <nav className="ios-floating-tabbar" aria-label="Primary navigation">
+          <button
+            id="tab-notes"
+            type="button"
+            className={`ios-float-tab ${activeTab === 'notes' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('notes');
+              setIsEditingNote(false);
+            }}
+          >
+            <FileText size={17} strokeWidth={activeTab === 'notes' ? 2.2 : 1.75} />
+            <span>Notes</span>
+            {savedNotes.length > 0 && <span className="ios-float-badge">{savedNotes.length}</span>}
+          </button>
+          <button
+            id="tab-fonts"
+            type="button"
+            className={`ios-float-tab ${activeTab === 'fonts' ? 'active' : ''}`}
+            onClick={() => setActiveTab('fonts')}
+          >
+            <PenTool size={17} strokeWidth={activeTab === 'fonts' ? 2.2 : 1.75} />
+            <span>My Font</span>
+            {savedFonts.length > 0 && <span className="ios-float-badge">{savedFonts.length}</span>}
+          </button>
+        </nav>
+      )}
 
       {!showSplash && showOnboarding && (
         <OnboardingModal
